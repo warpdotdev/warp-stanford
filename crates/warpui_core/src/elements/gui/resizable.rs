@@ -36,6 +36,7 @@ pub struct Resizable {
     direction: ResizeDirection,
     origin_delta: Vector2F,
     dragbar_offset: f32,
+    dragbar_enabled: bool,
 }
 
 type Handler = Box<dyn FnMut(&mut EventContext, &AppContext)>;
@@ -94,7 +95,7 @@ impl ResizableState {
         }
     }
 
-    fn is_resizing(&self) -> bool {
+    pub fn is_resizing(&self) -> bool {
         matches!(self.mode, ResizableMode::Dragging { .. })
     }
 
@@ -224,6 +225,7 @@ impl Resizable {
             direction: ResizeDirection::Horizontal,
             origin_delta: Vector2F::zero(),
             dragbar_offset: 0.0,
+            dragbar_enabled: true,
         }
     }
 
@@ -287,6 +289,13 @@ impl Resizable {
         self.state_handle
             .lock()
             .expect("Resizable state should be accessible")
+    }
+
+    /// Sets whether the dragbar is present. Without it the element keeps its current size and
+    /// cannot be resized by the user.
+    pub fn with_dragbar_enabled(mut self, enabled: bool) -> Self {
+        self.dragbar_enabled = enabled;
+        self
     }
 
     /// Determine if the mouse is hovering over the dragbar
@@ -379,6 +388,16 @@ impl Element for Resizable {
     fn paint(&mut self, origin: Vector2F, ctx: &mut PaintContext, app: &AppContext) {
         self.child.paint(origin, ctx, app);
 
+        if !self.dragbar_enabled {
+            self.dragbar.bounds = None;
+            self.dragbar.origin = None;
+            self.dragbar.size = None;
+            self.dragbar.z_index = None;
+            self.origin = Some(origin);
+            self.origin_delta = Vector2F::zero();
+            return;
+        }
+
         // Draw the dragbar and record its size and position
         let child_size = self.child.size().unwrap();
         let (dragbar_origin, dragbar_size) = match self.dragbar.side {
@@ -420,6 +439,20 @@ impl Element for Resizable {
         app: &AppContext,
     ) -> bool {
         let child_handled = self.child.dispatch_event(event, ctx, app);
+
+        if !self.dragbar_enabled {
+            // A drag that began before the dragbar was disabled must not keep resizing.
+            let was_resizing = {
+                let mut state = self.state();
+                let was_resizing = state.is_resizing();
+                state.end_resizing();
+                was_resizing
+            };
+            if was_resizing || mem::take(&mut self.hovering_dragbar) {
+                ctx.reset_cursor();
+            }
+            return child_handled;
+        }
 
         match event.raw_event() {
             crate::Event::LeftMouseDown { position, .. } => {
