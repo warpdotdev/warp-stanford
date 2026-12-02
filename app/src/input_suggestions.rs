@@ -177,8 +177,8 @@ impl ItemIconType {
     }
 
     /// How to clip an item's text when it is wider than the row, or `None` to keep the default
-    /// layout. File and folder names that share a long prefix usually differ near the end, so
-    /// those rows drop the front of the name behind an ellipsis to keep the end visible.
+    /// fade at the end. File and folder names that share a long prefix usually differ near the
+    /// end, so those rows drop the front of the name behind an ellipsis to keep the end visible.
     pub fn display_text_clip(&self) -> Option<ClipConfig> {
         match self {
             ItemIconType::File | ItemIconType::Folder => Some(ClipConfig {
@@ -191,47 +191,6 @@ impl ItemIconType {
             | ItemIconType::GitBranch
             | ItemIconType::AIQuery => None,
         }
-    }
-}
-
-/// Adds an item's text and optional description to a suggestion row.
-///
-/// Without a `clip`, the row keeps its default layout. With one, the text is clipped to whatever
-/// width the description leaves free (see [`add_clipped_item_label_to_row`]).
-fn add_item_label_to_row(
-    row: &mut Flex,
-    text: Text,
-    clip: Option<ClipConfig>,
-    description: Option<Box<dyn Element>>,
-) {
-    match clip {
-        Some(clip) => {
-            add_clipped_item_label_to_row(row, text.with_clip(clip).finish(), description)
-        }
-        None => {
-            row.add_child(text.finish());
-            if let Some(description) = description {
-                row.add_child(Shrinkable::new(1., description).finish());
-            }
-        }
-    }
-}
-
-/// Adds clipped item text and an optional description to a suggestion row, giving the
-/// description its natural width and the text all of the width that is left.
-///
-/// `Flex` lays out non-flexible children first at their natural width and then splits the
-/// remaining width between flexible ones. Only the text is flexible here, so it gets all of the
-/// leftover width. It has to be flexible for its clip to take effect at all, since a non-flexible
-/// child is laid out at unbounded width.
-fn add_clipped_item_label_to_row(
-    row: &mut Flex,
-    text: Box<dyn Element>,
-    description: Option<Box<dyn Element>>,
-) {
-    row.add_child(Shrinkable::new(1., text).finish());
-    if let Some(description) = description {
-        row.add_child(description);
     }
 }
 
@@ -308,6 +267,12 @@ const OPTION_ICON_PATH: &str = "bundled/svg/completion-flag.svg";
 const FILE_ICON_PATH: &str = "bundled/svg/completion-file.svg";
 const FOLDER_ICON_PATH: &str = "bundled/svg/completion-folder.svg";
 const GIT_BRANCH_ICON_PATH: &str = "bundled/svg/completion-gitbranch.svg";
+
+/// Flex weights that give an item's text all but a sliver of the row before its description gets
+/// any space. The text has to be flexible because `Flex` lays out non-flexible children at an
+/// unbounded width, which would stop it from fading at the edge of the row.
+const ITEM_TEXT_FLEX: f32 = 1000.;
+const ITEM_DESCRIPTION_FLEX: f32 = 1.;
 
 const DETAILS_MIN_WIDTH: f32 = 180.;
 const DESCRIPTION_PANEL_WIDTH: f32 = 300.;
@@ -885,26 +850,37 @@ impl InputSuggestions {
                                 row.add_child(icon_container);
                             }
 
-                            let mut display_text = Text::new_inline(
-                                display_text_str,
-                                appearance.monospace_font_family(),
-                                font_size,
-                            )
-                            .with_style(
-                                Properties::default().weight(appearance.monospace_font_weight()),
-                            )
-                            .autosize_text(warp_core::ui::builder::MIN_FONT_SIZE)
-                            .with_color(main_text);
+                            let display_text = {
+                                let mut display_text = Text::new_inline(
+                                    display_text_str,
+                                    appearance.monospace_font_family(),
+                                    font_size,
+                                )
+                                .with_style(
+                                    Properties::default()
+                                        .weight(appearance.monospace_font_weight()),
+                                )
+                                .autosize_text(warp_core::ui::builder::MIN_FONT_SIZE)
+                                .with_color(main_text);
 
-                            let matches = item.matches.clone();
-                            if let Some(matches) = matches {
-                                let highlight = Highlight::new()
-                                    .with_properties(Properties::default().weight(Weight::Bold))
-                                    .with_foreground_color(highlight_text);
+                                let matches = item.matches.clone();
+                                if let Some(matches) = matches {
+                                    let highlight = Highlight::new()
+                                        .with_properties(Properties::default().weight(Weight::Bold))
+                                        .with_foreground_color(highlight_text);
 
-                                display_text =
-                                    display_text.with_single_highlight(highlight, matches);
-                            }
+                                    display_text =
+                                        display_text.with_single_highlight(highlight, matches);
+                                }
+                                if let Some(clip) = item
+                                    .icon_type
+                                    .as_ref()
+                                    .and_then(ItemIconType::display_text_clip)
+                                {
+                                    display_text = display_text.with_clip(clip);
+                                }
+                                display_text.finish()
+                            };
 
                             let description = match &item.details {
                                 Some(DetailContent::Description(desc)) => Some(
@@ -929,14 +905,7 @@ impl InputSuggestions {
                                 | None => None,
                             };
 
-                            add_item_label_to_row(
-                                &mut row,
-                                display_text,
-                                item.icon_type
-                                    .as_ref()
-                                    .and_then(ItemIconType::display_text_clip),
-                                description,
-                            );
+                            add_item_text_to_row(&mut row, display_text, description);
 
                             if FeatureFlag::AllowIgnoringInputSuggestions.is_enabled()
                                 && item.is_history_item
@@ -1135,6 +1104,19 @@ impl InputSuggestions {
 
     pub fn set_path_separators(&mut self, path_separators: PathSeparators) {
         self.path_separators = path_separators;
+    }
+}
+
+/// Adds an item's text and optional description to `row`, shrinking the description first and
+/// fading the text only once it no longer fits in the row by itself.
+fn add_item_text_to_row(
+    row: &mut Flex,
+    text: Box<dyn Element>,
+    description: Option<Box<dyn Element>>,
+) {
+    row.add_child(Shrinkable::new(ITEM_TEXT_FLEX, text).finish());
+    if let Some(description) = description {
+        row.add_child(Shrinkable::new(ITEM_DESCRIPTION_FLEX, description).finish());
     }
 }
 

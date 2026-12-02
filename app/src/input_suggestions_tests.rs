@@ -12,11 +12,12 @@ use warpui::elements::{
     Align, ConstrainedBox, Element, Flex, ParentElement, Rect, SavePosition, Stack,
 };
 use warpui::platform::WindowStyle;
-use warpui::{App, AppContext, Entity, TypedActionView, View, WindowInvalidation};
+use warpui::text_layout::{ClipConfig, ClipDirection, ClipStyle};
+use warpui::{App, AppContext, Entity, EntityIdSet, TypedActionView, View, WindowInvalidation};
 
 use super::{
-    HistoryInputSuggestion, InputSuggestions, TabCompletionsPreselectOption,
-    add_clipped_item_label_to_row,
+    HistoryInputSuggestion, InputSuggestions, ItemIconType, TabCompletionsPreselectOption,
+    add_item_text_to_row,
 };
 use crate::ai::blocklist::AIQueryHistory;
 use crate::input_suggestions::{HistoryOrder, filter_tab_suggestions};
@@ -410,25 +411,23 @@ fn test_history_order() {
     );
 }
 
-const LABEL_ROW_WIDTH: f32 = 300.;
-const LABEL_TEXT_POSITION_ID: &str = "item_label_text";
-const LABEL_DESCRIPTION_POSITION_ID: &str = "item_label_description";
+const ROW_WIDTH: f32 = 300.;
+const ROW_TEXT_POSITION_ID: &str = "row_text";
+const ROW_DESCRIPTION_POSITION_ID: &str = "row_description";
 
-/// Lays out a clipped suggestion row label of a fixed width, with fixed-size stand-ins for the
-/// item text and description. (Unit tests can't measure real text: the test font system lays out
-/// every line as empty.)
-struct ClippedItemLabelRowView {
+/// Lays out a row of the given width with fixed-size stand-ins for an item's text and description.
+struct ItemRowView {
     text_width: f32,
-    description_width: f32,
+    description_width: Option<f32>,
 }
 
-impl Entity for ClippedItemLabelRowView {
+impl Entity for ItemRowView {
     type Event = ();
 }
 
-impl View for ClippedItemLabelRowView {
+impl View for ItemRowView {
     fn ui_name() -> &'static str {
-        "ClippedItemLabelRowView"
+        "ItemRowView"
     }
 
     fn render(&self, _: &AppContext) -> Box<dyn Element> {
@@ -444,21 +443,18 @@ impl View for ClippedItemLabelRowView {
         };
 
         let mut row = Flex::row();
-        add_clipped_item_label_to_row(
+        add_item_text_to_row(
             &mut row,
-            stand_in(self.text_width, LABEL_TEXT_POSITION_ID),
-            Some(stand_in(
-                self.description_width,
-                LABEL_DESCRIPTION_POSITION_ID,
-            )),
+            stand_in(self.text_width, ROW_TEXT_POSITION_ID),
+            self.description_width
+                .map(|width| stand_in(width, ROW_DESCRIPTION_POSITION_ID)),
         );
 
-        // Positions are only committed inside a `Stack`.
         Stack::new()
             .with_child(
                 Align::new(
                     ConstrainedBox::new(row.finish())
-                        .with_width(LABEL_ROW_WIDTH)
+                        .with_width(ROW_WIDTH)
                         .finish(),
                 )
                 .top_left()
@@ -468,63 +464,97 @@ impl View for ClippedItemLabelRowView {
     }
 }
 
-impl TypedActionView for ClippedItemLabelRowView {
+impl TypedActionView for ItemRowView {
     type Action = ();
 }
 
-/// Returns the laid out widths of the text and description stand-ins.
-fn clipped_item_label_widths(text_width: f32, description_width: f32) -> (f32, f32) {
+/// Returns the laid out widths of the item text and description stand-ins.
+fn laid_out_item_row_widths(text_width: f32, description_width: Option<f32>) -> (f32, Option<f32>) {
     App::test((), |mut app| async move {
-        let (window_id, _) =
-            app.add_window(WindowStyle::NotStealFocus, |_| ClippedItemLabelRowView {
-                text_width,
-                description_width,
-            });
+        let (window_id, _) = app.add_window(WindowStyle::NotStealFocus, |_| ItemRowView {
+            text_width,
+            description_width,
+        });
         let invalidation = WindowInvalidation {
-            updated: [app
+            updated: EntityIdSet::from_iter([app
                 .root_view_id(window_id)
-                .expect("window should have a root view")]
-            .into_iter()
-            .collect(),
+                .expect("root view should exist")]),
             ..Default::default()
         };
 
-        app.update(move |ctx| {
-            let presenter = ctx
-                .presenter(window_id)
-                .expect("window should have a presenter");
+        app.update(|ctx| {
+            let presenter = ctx.presenter(window_id).expect("presenter should exist");
             let mut presenter = presenter.borrow_mut();
             presenter.invalidate(invalidation, ctx);
-            presenter.build_scene(vec2f(800., 600.), 1., None, ctx);
-            let positions = presenter.position_cache();
-            let width_of = |position_id| {
-                positions
-                    .get_position(position_id)
-                    .unwrap_or_else(|| panic!("{position_id} should be laid out"))
-                    .width()
-            };
-            (
-                width_of(LABEL_TEXT_POSITION_ID),
-                width_of(LABEL_DESCRIPTION_POSITION_ID),
-            )
+            presenter.build_scene(vec2f(500., 500.), 1., None, ctx);
+
+            let position_cache = presenter.position_cache();
+            let text_width = position_cache
+                .get_position(ROW_TEXT_POSITION_ID)
+                .expect("text should be laid out")
+                .width();
+            let description_width = position_cache
+                .get_position(ROW_DESCRIPTION_POSITION_ID)
+                .map(|bounds| bounds.width());
+            (text_width, description_width)
         })
     })
 }
 
 #[test]
-fn test_clipped_text_gets_all_width_the_description_leaves() {
-    // A long file name next to a short "File" label: the label keeps its width and the name fills
-    // the rest of the row, with no width left unused.
-    let (text_width, description_width) = clipped_item_label_widths(500., 40.);
+fn item_text_that_fits_is_not_shrunk_for_its_description() {
+    let (text_width, description_width) = laid_out_item_row_widths(250., Some(500.));
 
-    assert_eq!(description_width, 40.);
-    assert_eq!(text_width, LABEL_ROW_WIDTH - 40.);
+    assert_eq!(text_width, 250.);
+    assert_eq!(description_width, Some(50.));
 }
 
 #[test]
-fn test_clipped_text_that_fits_keeps_its_width() {
-    let (text_width, description_width) = clipped_item_label_widths(100., 40.);
+fn short_description_keeps_its_full_width() {
+    let (text_width, description_width) = laid_out_item_row_widths(100., Some(80.));
 
     assert_eq!(text_width, 100.);
-    assert_eq!(description_width, 40.);
+    assert_eq!(description_width, Some(80.));
+}
+
+#[test]
+fn item_text_wider_than_row_is_bounded_by_the_row() {
+    let (text_width, description_width) = laid_out_item_row_widths(500., Some(100.));
+
+    assert!(
+        (299.0..=300.).contains(&text_width),
+        "text should fill the row without exceeding it, got {text_width}"
+    );
+    assert!(
+        description_width.is_some_and(|width| width < 1.),
+        "description should be squeezed out, got {description_width:?}"
+    );
+}
+
+#[test]
+fn item_text_without_description_is_bounded_by_the_row() {
+    let (text_width, description_width) = laid_out_item_row_widths(500., None);
+
+    assert_eq!(text_width, 300.);
+    assert_eq!(description_width, None);
+}
+
+#[test]
+fn file_and_folder_names_are_clipped_from_the_start() {
+    let start_ellipsis = Some(ClipConfig {
+        direction: ClipDirection::Start,
+        style: ClipStyle::Ellipsis,
+    });
+
+    assert_eq!(ItemIconType::File.display_text_clip(), start_ellipsis);
+    assert_eq!(ItemIconType::Folder.display_text_clip(), start_ellipsis);
+    for icon_type in [
+        ItemIconType::Option,
+        ItemIconType::Argument,
+        ItemIconType::SubCommand,
+        ItemIconType::GitBranch,
+        ItemIconType::AIQuery,
+    ] {
+        assert_eq!(icon_type.display_text_clip(), None);
+    }
 }
