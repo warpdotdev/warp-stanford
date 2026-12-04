@@ -378,6 +378,7 @@ fn test_programming_language_to_extension() {
         ("toml", "toml"),
         ("swift", "swift"),
         ("kotlin", "kt"),
+        ("dart", "dart"),
         ("powershell", "ps1"),
         ("elixir", "exs"),
         ("scala", "scala"),
