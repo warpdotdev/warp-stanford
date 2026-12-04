@@ -724,6 +724,7 @@ const MOBILE_OVERLAY_SCRIM_ALPHA: u8 = 128;
 
 pub const NEW_TAB_BUTTON_POSITION_ID: &str = "new_tab_button";
 pub const NEW_SESSION_MENU_BUTTON_POSITION_ID: &str = "new_session_menu_button";
+pub const TOOLS_PANEL_SETTINGS_BUTTON_POSITION_ID: &str = "left_panel:settings_button";
 
 /// Save position for the feature-intro popover, so the changelog chip can float
 /// just above it (see `feature_intro_chip_positioning`).
@@ -3543,7 +3544,7 @@ impl Workspace {
             ai_fact_view,
             left_panel_open: false,
             vertical_tabs_panel_open: false,
-            vertical_tabs_panel: Default::default(),
+            vertical_tabs_panel: VerticalTabsPanelState::with_saved_width(ctx),
             left_panel_view,
             left_panel_views,
             right_panel_view,
@@ -3913,6 +3914,19 @@ impl Workspace {
             | TabSettingsChangedEvent::VerticalTabsShowPrLink { .. }
             | TabSettingsChangedEvent::VerticalTabsShowDiffStats { .. }
             | TabSettingsChangedEvent::HideTitleBarSearchBarInVerticalTabs { .. } => {
+                ctx.notify();
+            }
+            TabSettingsChangedEvent::VerticalTabsPanelWidth { .. } => {
+                self.vertical_tabs_panel.apply_saved_width(ctx);
+                ctx.notify();
+            }
+            TabSettingsChangedEvent::LockVerticalTabsPanelWidth { .. } => {
+                if *TabSettings::as_ref(ctx).lock_vertical_tabs_panel_width {
+                    // The dragbar is about to disappear, so it can no longer finish a drag or
+                    // restore the cursor it set on hover.
+                    self.vertical_tabs_panel.cancel_resize(ctx);
+                    ctx.reset_cursor();
+                }
                 ctx.notify();
             }
             TabSettingsChangedEvent::VerticalTabsShowDetailsOnHover { .. } => {
@@ -15401,6 +15415,11 @@ impl Workspace {
         self.active_tab_pane_group().as_ref(ctx).left_panel_open
     }
 
+    #[cfg(feature = "integration_tests")]
+    pub(crate) fn left_panel_active_view(&self, ctx: &AppContext) -> ToolPanelView {
+        self.left_panel_view.as_ref(ctx).active_view()
+    }
+
     fn is_readonly_shared_session_active(&self, ctx: &mut ViewContext<Self>) -> bool {
         let active_terminal_view = self
             .active_tab_pane_group()
@@ -23525,6 +23544,11 @@ impl Workspace {
                 .set
                 .insert(flags::USE_LATEST_USER_PROMPT_AS_CONVERSATION_TITLE_IN_TAB_NAMES_FLAG);
         }
+        if *tab_settings.lock_vertical_tabs_panel_width {
+            context
+                .set
+                .insert(flags::LOCK_VERTICAL_TABS_PANEL_WIDTH_FLAG);
+        }
         if self.should_show_session_config_tab_config_chip() {
             context
                 .set
@@ -25179,6 +25203,15 @@ impl TypedActionView for Workspace {
                     ctx
                 );
                 ctx.notify();
+            }
+            SaveVerticalTabsPanelWidth(width) => {
+                TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(
+                        settings
+                            .vertical_tabs_panel_width
+                            .set_value(Some(*width), ctx)
+                    );
+                });
             }
             ToggleVerticalTabsShowDetailsOnHover => {
                 let new_value = TabSettings::handle(ctx).update(ctx, |settings, ctx| {
