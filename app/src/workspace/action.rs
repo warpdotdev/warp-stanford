@@ -395,6 +395,8 @@ pub enum WorkspaceAction {
     ToggleVerticalTabsShowPrLink,
     ToggleVerticalTabsShowDiffStats,
     ToggleVerticalTabsShowDetailsOnHover,
+    /// Saves a width the user dragged the vertical tabs panel to as their preferred width.
+    SaveVerticalTabsPanelWidth(f32),
     /// Closes the focused panel. This happens as an explicit action from the user.
     ClosePanel,
     CopyTextToClipboard(String),
@@ -1100,6 +1102,7 @@ impl WorkspaceAction {
             | ToggleVerticalTabsShowPrLink
             | ToggleVerticalTabsShowDiffStats
             | ToggleVerticalTabsShowDetailsOnHover
+            | SaveVerticalTabsPanelWidth(_)
             | ToggleWelcomeTips
             | CopyTextToClipboard(_)
             | CopyCurrentPath
