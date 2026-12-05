@@ -335,3 +335,41 @@ fn test_table_cell_offset_map_handles_nested_styles() {
         );
     }
 }
+
+#[test]
+fn kbd_offsets_skip_tag_names_that_share_letters_with_the_contents() {
+    let source = "<kbd>k</kbd>d";
+    let map = TableCellOffsetMap::from_inline_and_source(source, &parse_inline_markdown(source));
+    assert_eq!(map.rendered_length(), CharOffset::from(2));
+    assert_eq!(
+        map.rendered_to_source(CharOffset::from(0)),
+        CharOffset::from(5)
+    );
+    assert_eq!(
+        map.rendered_to_source(CharOffset::from(1)),
+        CharOffset::from(12)
+    );
+    assert_eq!(
+        map.source_to_rendered(CharOffset::from(5)),
+        CharOffset::from(0)
+    );
+    assert_eq!(
+        map.source_to_rendered(CharOffset::from(12)),
+        CharOffset::from(1)
+    );
+}
+
+#[test]
+fn literal_kbd_text_maps_to_its_own_source() {
+    let source = "`<kbd>`";
+    let map = TableCellOffsetMap::from_inline_and_source(source, &parse_inline_markdown(source));
+    assert_eq!(map.rendered_length(), CharOffset::from(5));
+    assert_eq!(
+        map.rendered_to_source(CharOffset::from(0)),
+        CharOffset::from(1)
+    );
+    assert_eq!(
+        map.rendered_to_source(CharOffset::from(4)),
+        CharOffset::from(5)
+    );
+}

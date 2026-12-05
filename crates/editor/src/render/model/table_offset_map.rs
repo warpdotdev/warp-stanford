@@ -317,6 +317,14 @@ impl TableCellOffsetMap {
                 {
                     break;
                 }
+                // Tag names can share letters with the text they wrap (`<kbd>k</kbd>`), so skip
+                // whole tags rather than matching their letters. A rendered `<` is literal text.
+                if first_rendered != '<'
+                    && let Some(length) = html_tag_len(&source_chars[source_idx..])
+                {
+                    source_idx += length;
+                    continue;
+                }
                 if sc == '\\'
                     && source_idx + 1 < total_source_chars
                     && source_chars[source_idx + 1] == first_rendered
@@ -430,6 +438,15 @@ impl TableCellOffsetMap {
 
         self.rendered_length
     }
+}
+
+/// Returns the length of the inline HTML tag that `source` starts with, if it's one the Markdown
+/// parser consumes without rendering.
+fn html_tag_len(source: &[char]) -> Option<usize> {
+    ["<kbd>", "</kbd>"].into_iter().find_map(|tag| {
+        let len = tag.chars().count();
+        (source.len() >= len && source[..len].iter().copied().eq(tag.chars())).then_some(len)
+    })
 }
 
 fn encoded_table_character_len(source: &[char], rendered: char) -> Option<usize> {

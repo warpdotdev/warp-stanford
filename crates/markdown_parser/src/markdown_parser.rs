@@ -1627,6 +1627,7 @@ fn parse_inline_token<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
             // Code spans win over comments, so that `` `<!-- x -->` `` renders literally.
             code_span,
             comment,
+            map(parse_kbd, InlineToken::CodeSpan),
             value(
                 InlineToken::HtmlBreak,
                 tuple((tag_no_case("<br"), space0, opt(char('/')), char('>'))),
@@ -1770,6 +1771,26 @@ fn parse_code_span<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
     )(input)
 }
 
+/// Parse a `<kbd>...</kbd>` keyboard-shortcut span, returning its contents.
+///
+/// The contents are atomic, like a code span, so they render with inline-code styling. A span
+/// containing another `<kbd>` is rejected so that an unclosed tag stays literal text instead of
+/// swallowing everything up to a later span's closing tag.
+fn parse_kbd<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
+    input: &'a str,
+) -> IResult<&'a str, &'a str, E> {
+    context(
+        "kbd",
+        delimited(
+            tag("<kbd>"),
+            verify(take_until("</kbd>"), |contents: &str| {
+                !contents.contains("<kbd>")
+            }),
+            tag("</kbd>"),
+        ),
+    )(input)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum InlineToken<'a> {
     /// A run of `count` delimiter characters of `kind`.
@@ -1780,8 +1801,8 @@ enum InlineToken<'a> {
     BackslashEscape(char),
     /// An HTML character entity reference (e.g., &lt; -> '<').
     HtmlEntity(char),
-    /// An entire code span. Code spans have higher precedence than all other inline constructs,
-    /// so we parse them into discrete tokens.
+    /// An entire code span or `<kbd>` span. Code spans have higher precedence than all other
+    /// inline constructs, so we parse them into discrete tokens.
     CodeSpan(&'a str),
     /// An autolink URL. Owned because backslash escapes are processed (e.g., `\.` → `.`),
     /// so the result may differ from the input slice.

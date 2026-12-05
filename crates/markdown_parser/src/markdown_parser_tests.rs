@@ -951,6 +951,86 @@ fn test_interior_inline_code() {
 }
 
 #[test]
+fn test_kbd_renders_as_inline_code() {
+    assert_eq!(
+        test_parse_markdown("Press <kbd>Cmd</kbd>+<kbd>K</kbd> to open the command palette."),
+        vec![FormattedTextLine::Line(vec![
+            FormattedTextFragment::plain_text("Press "),
+            FormattedTextFragment::inline_code("Cmd"),
+            FormattedTextFragment::plain_text("+"),
+            FormattedTextFragment::inline_code("K"),
+            FormattedTextFragment::plain_text(" to open the command palette."),
+        ])]
+    );
+}
+
+#[test]
+fn test_kbd_at_line_start() {
+    assert_eq!(
+        test_parse_markdown("<kbd>Esc</kbd> closes the panel"),
+        vec![FormattedTextLine::Line(vec![
+            FormattedTextFragment::inline_code("Esc"),
+            FormattedTextFragment::plain_text(" closes the panel"),
+        ])]
+    );
+}
+
+#[test]
+fn test_kbd_contents_are_not_formatted() {
+    assert_eq!(
+        parse_all("<kbd>**Ctrl**</kbd>", parse_inline),
+        vec![FormattedTextFragment::inline_code("**Ctrl**")]
+    );
+}
+
+#[test]
+fn test_kbd_inside_formatting() {
+    assert_eq!(
+        parse_all("**hit <kbd>Esc</kbd>**", parse_inline),
+        vec![
+            FormattedTextFragment::bold("hit "),
+            FormattedTextFragment {
+                text: "Esc".to_string(),
+                styles: FormattedTextStyles {
+                    weight: Some(CustomWeight::Bold),
+                    inline_code: true,
+                    ..Default::default()
+                },
+            },
+        ]
+    );
+}
+
+#[test]
+fn test_unclosed_kbd_is_literal() {
+    assert_eq!(
+        parse_all("<kbd>Cmd and <KBD>K</KBD>", parse_inline),
+        vec![FormattedTextFragment::plain_text(
+            "<kbd>Cmd and <KBD>K</KBD>"
+        )]
+    );
+}
+
+#[test]
+fn test_unclosed_kbd_does_not_swallow_later_kbd() {
+    assert_eq!(
+        parse_all("<kbd>a <kbd>b</kbd>", parse_inline),
+        vec![
+            FormattedTextFragment::plain_text("<kbd>a "),
+            FormattedTextFragment::inline_code("b"),
+        ]
+    );
+}
+
+#[test]
+fn test_kbd_inside_code_span_is_literal() {
+    assert_eq!(
+        parse_all("`<kbd>K</kbd>`", parse_inline),
+        vec![FormattedTextFragment::inline_code("<kbd>K</kbd>")]
+    );
+}
+
+#[test]
 fn test_code_block_with_underscore() {
     let source = "```\n hello_there\n```\n```\nwhat_is\n```\n";
     assert_eq!(
