@@ -18,7 +18,7 @@ lazy_static! {
     static ref LANGUAGE_REGISTRY: LanguageRegistry = LanguageRegistry::new();
 }
 
-pub const SUPPORTED_LANGUAGES: [&str; 36] = [
+pub const SUPPORTED_LANGUAGES: [&str; 37] = [
     "rust",
     "golang",
     "yaml",
@@ -43,6 +43,7 @@ pub const SUPPORTED_LANGUAGES: [&str; 36] = [
     "toml",
     "swift",
     "kotlin",
+    "dart",
     "scala",
     "powershell",
     "elixir",
@@ -188,6 +189,7 @@ fn language_by_filename_parts(
         "toml" => language_by_name("toml"),
         "swift" => language_by_name("swift"),
         "kt" | "kts" => language_by_name("kotlin"),
+        "dart" => language_by_name("dart"),
         "scala" | "sbt" | "sc" => language_by_name("scala"),
         "ps1" | "pwsh" => language_by_name("powershell"),
         "ex" | "exs" => language_by_name("elixir"),
@@ -287,6 +289,7 @@ fn get_arborium_highlight_query(lang: &str) -> Option<&str> {
         "toml" => Some(arborium::lang_toml::HIGHLIGHTS_QUERY),
         "swift" => Some(arborium::lang_swift::HIGHLIGHTS_QUERY),
         "kotlin" => Some(arborium::lang_kotlin::HIGHLIGHTS_QUERY),
+        "dart" => Some(arborium::lang_dart::HIGHLIGHTS_QUERY),
         "scala" => Some(arborium::lang_scala::HIGHLIGHTS_QUERY),
         "powershell" => Some(arborium::lang_powershell::HIGHLIGHTS_QUERY),
         "elixir" => Some(arborium::lang_elixir::HIGHLIGHTS_QUERY),

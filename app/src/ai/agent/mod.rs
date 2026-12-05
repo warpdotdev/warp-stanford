@@ -1079,6 +1079,7 @@ impl ProgrammingLanguage {
                 "toml" => Some("toml"),
                 "swift" => Some("swift"),
                 "kotlin" | "kt" => Some("kt"),
+                "dart" => Some("dart"),
                 "powershell" => Some("ps1"),
                 "elixir" => Some("exs"),
                 "r" => Some("r"),
