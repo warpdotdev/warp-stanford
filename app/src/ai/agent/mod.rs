@@ -1082,6 +1082,7 @@ impl ProgrammingLanguage {
                 "dart" => Some("dart"),
                 "powershell" => Some("ps1"),
                 "elixir" => Some("exs"),
+                "r" => Some("r"),
                 "scala" => Some("scala"),
                 "sql" => Some("sql"),
                 "objective-c" | "objc" => Some("m"),
