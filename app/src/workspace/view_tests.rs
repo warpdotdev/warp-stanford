@@ -4809,6 +4809,141 @@ fn test_new_tab_group_from_tab_keeps_tab_in_place() {
     });
 }
 
+/// Groups the first of three tabs, opens the right-click menu on the last
+/// (ungrouped) tab, and hovers "Move to group" so its sidecar opens.
+fn open_move_to_group_sidecar(app: &mut App) -> ViewHandle<Workspace> {
+    let workspace = mock_workspace(app);
+    workspace.update(app, |workspace, ctx| {
+        workspace.add_terminal_tab(false, ctx);
+        workspace.add_terminal_tab(false, ctx);
+        workspace.handle_action(&WorkspaceAction::NewTabGroupFromTab(0), ctx);
+        workspace.toggle_tab_right_click_menu(
+            2,
+            TabContextMenuAnchor::Pointer(Vector2F::zero()),
+            ctx,
+        );
+
+        let move_to_group_index = workspace
+            .tab_right_click_menu
+            .read(ctx, |menu, _| {
+                menu.items().iter().position(|item| {
+                    matches!(
+                        item,
+                        MenuItem::Item(fields) if fields.label() == crate::tab::MOVE_TO_GROUP_LABEL
+                    )
+                })
+            })
+            .expect("expected a Move to group item in the tab menu");
+        workspace
+            .tab_right_click_menu
+            .update(ctx, |menu, view_ctx| {
+                menu.handle_action(
+                    &MenuAction::HoverSubmenuWithChildren(
+                        0,
+                        crate::menu::SelectAction::Index {
+                            row: move_to_group_index,
+                            item: 0,
+                        },
+                    ),
+                    view_ctx,
+                );
+            });
+        workspace.update_move_to_group_sidecar(ctx);
+        assert!(workspace.show_move_to_group_sidecar);
+    });
+    workspace
+}
+
+#[test]
+fn test_clicking_move_to_group_row_keeps_sidecar_open() {
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        let workspace = open_move_to_group_sidecar(&mut app);
+        let sidecar = workspace.read(&app, |workspace, _| {
+            workspace.move_to_group_sidecar_menu.clone()
+        });
+
+        // A click on the "Move to group" row lands outside the sidecar, so the
+        // sidecar's dismiss handler closes it.
+        sidecar.update(&mut app, |menu, ctx| {
+            menu.handle_action(&MenuAction::Close(false), ctx);
+        });
+
+        workspace.read(&app, |workspace, ctx| {
+            assert!(workspace.show_tab_right_click_menu.is_some());
+            assert!(workspace.show_move_to_group_sidecar);
+            let hovered_index = workspace
+                .tab_right_click_menu
+                .read(ctx, |menu, _| menu.hovered_index());
+            assert!(hovered_index.is_some());
+        });
+    });
+}
+
+#[test]
+fn test_clicking_outside_tab_menu_closes_move_to_group_sidecar() {
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+
+    // A click outside both menus dismisses both. Check each dispatch order.
+    for sidecar_first in [true, false] {
+        App::test((), |mut app| async move {
+            initialize_app(&mut app);
+
+            let workspace = open_move_to_group_sidecar(&mut app);
+            let (menu, sidecar) = workspace.read(&app, |workspace, _| {
+                (
+                    workspace.tab_right_click_menu.clone(),
+                    workspace.move_to_group_sidecar_menu.clone(),
+                )
+            });
+
+            let close = |handle: &ViewHandle<Menu<WorkspaceAction>>, app: &mut App| {
+                handle.update(app, |menu, ctx| {
+                    menu.handle_action(&MenuAction::Close(false), ctx);
+                });
+            };
+            if sidecar_first {
+                close(&sidecar, &mut app);
+                close(&menu, &mut app);
+            } else {
+                close(&menu, &mut app);
+                close(&sidecar, &mut app);
+            }
+
+            workspace.read(&app, |workspace, _| {
+                assert!(workspace.show_tab_right_click_menu.is_none());
+                assert!(!workspace.show_move_to_group_sidecar);
+            });
+        });
+    }
+}
+
+#[test]
+fn test_picking_group_in_sidecar_closes_both_menus() {
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        let workspace = open_move_to_group_sidecar(&mut app);
+        let sidecar = workspace.read(&app, |workspace, _| {
+            workspace.move_to_group_sidecar_menu.clone()
+        });
+
+        sidecar.update(&mut app, |menu, ctx| {
+            menu.handle_action(&MenuAction::Close(true), ctx);
+        });
+
+        workspace.read(&app, |workspace, _| {
+            assert!(workspace.show_tab_right_click_menu.is_none());
+            assert!(!workspace.show_move_to_group_sidecar);
+        });
+    });
+}
+
 #[test]
 fn test_new_tab_group_from_selected_tabs_anchors_at_earliest_tab() {
     let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
