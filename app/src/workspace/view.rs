@@ -10544,6 +10544,13 @@ impl Workspace {
                     menu.set_safe_zone_target(None);
                     menu.set_submenu_being_shown_for_item_index(None);
                 });
+                // A click outside the sidecar dismisses it, including a click on
+                // the "Move to group" row that opened it. Re-check the parent
+                // menu so that click keeps the sidecar open. A click outside
+                // both menus also closes the parent menu, so this is a no-op.
+                if !*via_select_item {
+                    self.update_move_to_group_sidecar(ctx);
+                }
                 ctx.notify();
             }
             MenuEvent::ItemHovered | MenuEvent::ItemSelected => {}
