@@ -18,7 +18,7 @@ lazy_static! {
     static ref LANGUAGE_REGISTRY: LanguageRegistry = LanguageRegistry::new();
 }
 
-pub const SUPPORTED_LANGUAGES: [&str; 36] = [
+pub const SUPPORTED_LANGUAGES: [&str; 37] = [
     "rust",
     "golang",
     "yaml",
