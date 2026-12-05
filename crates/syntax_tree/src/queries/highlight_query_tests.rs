@@ -54,9 +54,10 @@ fn legacy_keyword_captures_use_keyword_color() {
 
             let buffer_snapshot = buffer_handle.read(&app, |buffer, _| buffer.buffer_snapshot());
             let tree = warpui_core::r#async::block_on(async {
-                SyntaxTreeState::parse_text(buffer_snapshot, None, &language).await
+                SyntaxTreeState::parse_trees(buffer_snapshot, None, &language).await
             })
-            .expect("test buffer is small and should parse");
+            .expect("test buffer is small and should parse")
+            .host;
 
             buffer_handle.read(&app, |buffer, _| {
                 let query = &language.highlight_query;
