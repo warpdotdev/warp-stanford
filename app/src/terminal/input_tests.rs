@@ -610,6 +610,41 @@ fn file_suggestion(path: impl Into<SmolStr>) -> MatchedSuggestion {
     )
 }
 
+/// Creates a path [`MatchedSuggestion`] the way the completer returns it after an opening single
+/// quote: the display text is the bare name, a file replacement closes the quote, and a directory
+/// replacement keeps it open.
+fn quoted_path_suggestion(name: &str, file_type: EngineFileType) -> MatchedSuggestion {
+    let replacement = match file_type {
+        EngineFileType::File => format!("'{name}'"),
+        EngineFileType::Directory => format!("'{name}"),
+    };
+    let suggestion = Suggestion::new(
+        name,
+        replacement,
+        None,
+        SuggestionType::Argument,
+        Priority::default(),
+    )
+    .with_file_type(file_type);
+
+    MatchedSuggestion::new(
+        suggestion,
+        Match::Prefix {
+            is_case_sensitive: true,
+        },
+    )
+}
+
+fn type_before_closing_quote(input: &mut Input, ctx: &mut ViewContext<Input>) {
+    input.clear_buffer_and_reset_undo_stack(ctx);
+    let line = "ls 'one'";
+    input.user_insert(line, ctx);
+    let cursor = ByteOffset::from(line.len() - 1);
+    input.editor.update(ctx, |editor, ctx| {
+        editor.select_ranges_by_byte_offset([cursor..cursor], ctx);
+    });
+}
+
 fn case_insensitive_argument_suggestion(name: impl Into<SmolStr>) -> MatchedSuggestion {
     let suggestion = Suggestion::with_same_display_and_replacement(
         name,
@@ -3863,6 +3898,43 @@ fn combined_completions_show_file_paths_after_empty_native_results() {
 }
 
 #[test]
+fn completion_acceptance_preserves_non_ascii_characters() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let terminal =
+            add_window_with_bootstrapped_terminal(&mut app, None, None /* session_info */).await;
+        let input = terminal.read(&app, |terminal, _| terminal.input().clone());
+
+        // "café" sits left of the completed token, so the byte span (9..13) starts after multi-byte
+        // characters; "Mäsärästï" is non-ASCII inside the token. "cd café Mäs" is 13 bytes long.
+        input.update(&mut app, |input, ctx| {
+            input.clear_buffer_and_reset_undo_stack(ctx);
+            input.user_insert("cd café Mäs", ctx);
+        });
+        input.update(&mut app, |input, ctx| {
+            input.input_tab(ctx);
+            input.handle_completion_suggestions_results(
+                build_suggestion_results(
+                    vec![argument_suggestion("Mäsärästï")],
+                    (9, 13),
+                    MatchStrategy::CaseInsensitive,
+                ),
+                CompletionsTrigger::Keybinding,
+                editor_model_snapshot(input, ctx),
+                ctx,
+            );
+        });
+        input.read(&app, |input, ctx| {
+            assert_eq!(
+                input.buffer_text(ctx),
+                "cd café Mäsärästï ",
+                "accepting a non-ASCII completion must not mangle any character"
+            );
+        });
+    });
+}
+
+#[test]
 fn combined_completions_preserve_nonempty_native_results() {
     let _native_completions_flag = FeatureFlag::NativeShellCompletions.override_enabled(true);
 
@@ -4061,6 +4133,97 @@ fn native_shell_replacement_span_falls_back_to_the_whitespace_token_when_none_is
 }
 
 #[test]
+fn native_shell_replacement_span_is_floored_to_char_boundaries() {
+    // "cd café Mäs" contains multi-byte characters: 'é' occupies bytes 6..8 and 'ä' bytes 10..12,
+    // so an end of 11 lands mid-character and would panic if used to slice the buffer.
+    let buffer_text = "cd café Mäs";
+
+    let results = native_shell_suggestion_results(
+        Vec::new(),
+        Some(Span::new(9, 11)),
+        buffer_text,
+        buffer_text.len(),
+    );
+
+    assert_eq!(results.replacement_span, Span::new(9, 10));
+}
+
+#[test]
+fn accepting_a_native_completion_preserves_non_ascii_characters() {
+    let _native_completions_flag = FeatureFlag::NativeShellCompletions.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        app.update(|ctx| {
+            InputSettings::handle(ctx).update(ctx, |settings, ctx| {
+                settings
+                    .warp_completions_enabled
+                    .set_value(true, ctx)
+                    .expect("Warp completions setting must update");
+                settings
+                    .native_shell_completions_enabled
+                    .set_value(true, ctx)
+                    .expect("native completions setting must update");
+            });
+        });
+
+        let session_info = SessionInfo::new_for_test();
+        let session_id = session_info.session_id;
+        let terminal =
+            add_window_with_bootstrapped_terminal(&mut app, None, Some(session_info)).await;
+        simulate_directory_for_completion(session_id, &terminal, &mut app, "/usr/bin");
+
+        // Mimic a shell reply for "warptool Mäs": the candidates are non-ASCII paths and the span
+        // is the byte range (9..13) of the token the shell reports, as the pwsh bootstrap emits.
+        // Two candidates sharing only the short prefix "Mäs" keeps the menu open (rather than
+        // auto-inserting a single match or the common prefix), so acceptance can be exercised.
+        app.update(|ctx| {
+            ctx.subscribe_to_view(&terminal, move |_, event: &TerminalViewEvent, _| {
+                if let TerminalViewEvent::RunNativeShellCompletions { results_tx, .. } = event {
+                    results_tx
+                        .try_send((
+                            vec![
+                                ShellCompletion::new("Mäsärästü".to_string()),
+                                ShellCompletion::new("Mäsótïlo".to_string()),
+                            ],
+                            Some(Span::new(9, 13)),
+                        ))
+                        .expect("native completion response receiver must remain open");
+                }
+            });
+        });
+        let input = terminal.read(&app, |terminal, _| terminal.input().clone());
+
+        input.update(&mut app, |input, ctx| {
+            input.clear_buffer_and_reset_undo_stack(ctx);
+            input.user_insert("warptool Mäs", ctx);
+            input.input_tab(ctx);
+        });
+
+        assert_eventually!(
+            600 => input.read(&app, |input, _| {
+                input.input_suggestions.read(&app, |suggestions, _| {
+                    let items = suggestions.items().iter().map(|item| item.text()).collect_vec();
+                    items.contains(&"Mäsärästü") && items.contains(&"Mäsótïlo")
+                })
+            }),
+            "gave up waiting for the non-ASCII native suggestions"
+        );
+
+        input.update(&mut app, |input, ctx| {
+            input.confirm_suggestion("Mäsärästü", ctx);
+        });
+        input.read(&app, |input, ctx| {
+            assert_eq!(
+                input.buffer_text(ctx),
+                "warptool Mäsärästü ",
+                "accepting a non-ASCII completion must insert it verbatim"
+            );
+        });
+    });
+}
+
+#[test]
 fn test_tab_completion_with_multibyte_chars() {
     App::test((), |mut app| async move {
         initialize_app(&mut app);
@@ -4242,6 +4405,65 @@ fn test_tab_completion_with_leading_space() {
         });
         input.read(&app, |input, ctx| {
             assert_eq!(input.buffer_text(ctx), " cd asdf");
+        });
+    });
+}
+
+#[test]
+fn test_tab_completion_before_auto_closed_quote() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let terminal = add_window_with_bootstrapped_terminal(&mut app, None, None).await;
+        let input = terminal.read(&app, |terminal, _| terminal.input().clone());
+
+        input.update(&mut app, |input, ctx| {
+            type_before_closing_quote(input, ctx);
+            input.input_tab(ctx);
+            input.handle_completion_suggestions_results(
+                build_suggestion_results(
+                    vec![quoted_path_suggestion("one two", EngineFileType::File)],
+                    (3, 7),
+                    MatchStrategy::CaseInsensitive,
+                ),
+                CompletionsTrigger::Keybinding,
+                editor_model_snapshot(input, ctx),
+                ctx,
+            );
+        });
+        input.read(&app, |input, ctx| {
+            assert_eq!(input.buffer_text(ctx), "ls 'one two' ");
+        });
+
+        // A common prefix leaves the quote open, so the closing quote stays.
+        input.update(&mut app, |input, ctx| {
+            type_before_closing_quote(input, ctx);
+            input.input_tab(ctx);
+            input.handle_completion_suggestions_results(
+                build_suggestion_results(
+                    vec![
+                        quoted_path_suggestion("one two", EngineFileType::File),
+                        quoted_path_suggestion("one three", EngineFileType::File),
+                    ],
+                    (3, 7),
+                    MatchStrategy::CaseInsensitive,
+                ),
+                CompletionsTrigger::Keybinding,
+                editor_model_snapshot(input, ctx),
+                ctx,
+            );
+        });
+        input.read(&app, |input, ctx| {
+            assert_eq!(input.buffer_text(ctx), "ls 'one t'");
+        });
+
+        // Confirming a file from the open menu consumes the closing quote.
+        input.update(&mut app, |input, ctx| {
+            input
+                .input_suggestions
+                .update(ctx, |suggestions, ctx| suggestions.confirm(ctx));
+        });
+        input.read(&app, |input, ctx| {
+            assert_eq!(input.buffer_text(ctx), "ls 'one two' ");
         });
     });
 }
@@ -6542,6 +6764,7 @@ fn test_cursor_movement() {
             },
             trigger: CompletionsTrigger::Keybinding,
             menu_position: TabCompletionsMenuPosition::AtLastCursor,
+            auto_closed_quote: None,
         };
         input.read(&app, |input, ctx| {
             assert_eq!(input.buffer_text(ctx), "cd Do");
@@ -7480,6 +7703,106 @@ fn test_alias_expansion() {
 }
 
 #[test]
+fn test_alias_expansion_skips_dash_prefixed_alias_on_space() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        // oh-my-zsh defines `alias -- -='cd -'` and `alias ..='cd ..'`.
+        let aliases =
+            HashMap::from_iter([("-".into(), "cd -".into()), ("..".into(), "cd ..".into())]);
+        let session_info = SessionInfo::new_for_test().with_aliases(aliases);
+
+        set_alias_expansion_setting(true, &mut app);
+        let terminal = add_window_with_bootstrapped_terminal(
+            &mut app,
+            None, /* history_file_commands */
+            Some(session_info),
+        )
+        .await;
+        let (input, editor) = terminal.read(&app, |terminal, ctx| {
+            let input = terminal.input().clone();
+            let editor = input.as_ref(ctx).editor().clone();
+            (input, editor)
+        });
+        input.update(&mut app, |input, ctx| {
+            input.set_active_block_metadata(
+                BlockMetadata::new(Some(SessionId::from(0)), Some("~".into())),
+                false,
+                ctx,
+            )
+        });
+
+        // A leading `-` followed by a space is a list marker, so it is not expanded.
+        input.update(&mut app, |input, ctx| {
+            input.user_insert("- ", ctx);
+        });
+        editor.update(&mut app, |editor, ctx| {
+            editor.move_to_buffer_end(ctx);
+            // Cursor is now at "- |"
+        });
+        input.update(&mut app, |input, ctx| {
+            input.run_expansion_on_space(ctx);
+            assert_eq!(input.buffer_text(ctx), "- ");
+        });
+
+        // The same holds for a list item on a later line of a multi-line input, which is the
+        // case reported upstream.
+        input.update(&mut app, |input, ctx| {
+            input.clear_buffer_and_reset_undo_stack(ctx);
+            input.user_insert("Please follow this plan:\n- ", ctx);
+        });
+        editor.update(&mut app, |editor, ctx| {
+            editor.move_to_buffer_end(ctx);
+            // Cursor is now at "Please follow this plan:\n- |"
+        });
+        input.update(&mut app, |input, ctx| {
+            input.run_expansion_on_space(ctx);
+            assert_eq!(input.buffer_text(ctx), "Please follow this plan:\n- ");
+        });
+
+        // Aliases that don't start with `-` still expand on space.
+        input.update(&mut app, |input, ctx| {
+            input.clear_buffer_and_reset_undo_stack(ctx);
+            input.user_insert(".. ", ctx);
+        });
+        editor.update(&mut app, |editor, ctx| {
+            editor.move_to_buffer_end(ctx);
+            // Cursor is now at ".. |"
+        });
+        input.update(&mut app, |input, ctx| {
+            input.run_expansion_on_space(ctx);
+            assert_eq!(input.buffer_text(ctx), "cd .. ");
+        });
+        input.update(&mut app, |input, ctx| {
+            input.clear_buffer_and_reset_undo_stack(ctx);
+            input.user_insert("echo first\n.. ", ctx);
+        });
+        editor.update(&mut app, |editor, ctx| {
+            editor.move_to_buffer_end(ctx);
+            // Cursor is now at "echo first\n.. |"
+        });
+        input.update(&mut app, |input, ctx| {
+            input.run_expansion_on_space(ctx);
+            assert_eq!(input.buffer_text(ctx), "echo first\ncd .. ");
+        });
+
+        // A lone `-` still expands when the command is executed.
+        input.update(&mut app, |input, ctx| {
+            input.clear_buffer_and_reset_undo_stack(ctx);
+            input.user_insert("-", ctx);
+        });
+        editor.update(&mut app, |editor, ctx| {
+            editor.move_to_buffer_end(ctx);
+            // Cursor is now at "-|"
+        });
+        input.update(&mut app, |input, ctx| {
+            let result = input.get_expanded_command_on_execute(ctx);
+            assert_eq!(result, Some("cd -".into()));
+        });
+    });
+}
+
+#[test]
 fn test_alias_expansion_multiple_commands_in_input() {
     App::test((), |mut app| async move {
         initialize_app(&mut app);
@@ -8203,6 +8526,56 @@ fn test_classic_tab_completions_keep_menu_open_while_cycling() {
             );
         });
     })
+}
+
+#[test]
+fn test_classic_cycling_keeps_auto_closed_quote() {
+    let _flag = FeatureFlag::ClassicCompletions.override_enabled(true);
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let terminal = add_window_with_bootstrapped_terminal(&mut app, None, None).await;
+        let input = terminal.read(&app, |terminal, _| terminal.input().clone());
+
+        app.update(|ctx| {
+            InputSettings::handle(ctx).update(ctx, |setting, ctx| {
+                setting
+                    .classic_completions_mode
+                    .toggle_and_save_value(ctx)
+                    .expect("Able to turn on classic completions");
+            })
+        });
+
+        input.update(&mut app, |input, ctx| {
+            type_before_closing_quote(input, ctx);
+            input.input_tab(ctx);
+            input.handle_completion_suggestions_results(
+                build_suggestion_results(
+                    vec![
+                        quoted_path_suggestion("one two", EngineFileType::File),
+                        quoted_path_suggestion("one dir/", EngineFileType::Directory),
+                    ],
+                    (3, 7),
+                    MatchStrategy::CaseInsensitive,
+                ),
+                CompletionsTrigger::Keybinding,
+                editor_model_snapshot(input, ctx),
+                ctx,
+            );
+        });
+
+        input.update(&mut app, |input, ctx| input.input_tab(ctx));
+        input.read(&app, |input, ctx| {
+            assert_eq!(input.buffer_text(ctx), "ls 'one two'");
+        });
+        input.update(&mut app, |input, ctx| input.input_tab(ctx));
+        input.read(&app, |input, ctx| {
+            assert_eq!(input.buffer_text(ctx), "ls 'one dir/'");
+        });
+        input.update(&mut app, |input, ctx| input.input_tab(ctx));
+        input.read(&app, |input, ctx| {
+            assert_eq!(input.buffer_text(ctx), "ls 'one two'");
+        });
+    });
 }
 
 #[test]

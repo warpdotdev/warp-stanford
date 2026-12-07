@@ -380,6 +380,8 @@ fn test_programming_language_to_extension() {
         ("kotlin", "kt"),
         ("powershell", "ps1"),
         ("elixir", "exs"),
+        ("r", "r"),
+        ("R", "r"),
         ("scala", "scala"),
         ("sql", "sql"),
         // Languages newly covered by this fix — previously fell through to None and rendered
@@ -388,6 +390,7 @@ fn test_programming_language_to_extension() {
         ("tsx", "tsx"),
         ("xml", "xml"),
         ("vue", "vue"),
+        ("svelte", "svelte"),
         ("dockerfile", "dockerfile"),
         ("starlark", "bzl"),
         ("objective-c", "m"),
