@@ -127,3 +127,26 @@ fn header_toolbar_chip_selection_custom_empty_reports_all_absent() {
         assert!(!config.contains_item(&item));
     }
 }
+
+#[test]
+fn vertical_tabs_panel_width_settings_use_vertical_tabs_path() {
+    assert_eq!(
+        VerticalTabsPanelWidth::toml_path(),
+        Some("appearance.vertical_tabs.width")
+    );
+    assert_eq!(
+        LockVerticalTabsPanelWidth::toml_path(),
+        Some("appearance.vertical_tabs.lock_width")
+    );
+}
+
+#[test]
+fn vertical_tabs_panel_width_is_unset_and_unlocked_by_default() {
+    App::test((), |mut app| async move {
+        initialize_settings_for_tests(&mut app);
+        TabSettings::handle(&app).read(&app, |settings, _ctx| {
+            assert_eq!(*settings.vertical_tabs_panel_width, None);
+            assert!(!*settings.lock_vertical_tabs_panel_width);
+        });
+    });
+}
