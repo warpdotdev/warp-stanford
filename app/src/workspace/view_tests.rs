@@ -4809,6 +4809,30 @@ fn test_new_tab_group_from_tab_keeps_tab_in_place() {
     });
 }
 
+/// Sets whether the pointer is over the "Move to group" row, standing in for
+/// the mouse moves a unit test can't send.
+fn set_pointer_over_move_to_group_row(
+    app: &mut App,
+    workspace: &ViewHandle<Workspace>,
+    over: bool,
+) {
+    workspace.read(app, |workspace, ctx| {
+        workspace.tab_right_click_menu.read(ctx, |menu, _| {
+            for item in menu.items() {
+                if let MenuItem::Item(fields) = item
+                    && fields.label() == crate::tab::MOVE_TO_GROUP_LABEL
+                {
+                    fields
+                        .mouse_state()
+                        .lock()
+                        .unwrap()
+                        .set_mouse_over_element_for_test(over);
+                }
+            }
+        });
+    });
+}
+
 /// Groups the first of three tabs, opens the right-click menu on the last
 /// (ungrouped) tab, and hovers "Move to group" so its sidecar opens.
 fn open_move_to_group_sidecar(app: &mut App) -> ViewHandle<Workspace> {
@@ -4851,6 +4875,7 @@ fn open_move_to_group_sidecar(app: &mut App) -> ViewHandle<Workspace> {
         workspace.update_move_to_group_sidecar(ctx);
         assert!(workspace.show_move_to_group_sidecar);
     });
+    set_pointer_over_move_to_group_row(app, &workspace, true);
     workspace
 }
 
@@ -4879,6 +4904,37 @@ fn test_clicking_move_to_group_row_keeps_sidecar_open() {
                 .tab_right_click_menu
                 .read(ctx, |menu, _| menu.hovered_index());
             assert!(hovered_index.is_some());
+        });
+    });
+}
+
+#[test]
+fn test_closing_sidecar_with_pointer_off_row_keeps_it_closed() {
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        let workspace = open_move_to_group_sidecar(&mut app);
+        // The pointer has left the row, but the parent menu still reports it
+        // as hovered.
+        set_pointer_over_move_to_group_row(&mut app, &workspace, false);
+        let sidecar = workspace.read(&app, |workspace, _| {
+            workspace.move_to_group_sidecar_menu.clone()
+        });
+
+        // Escape, or a click that closes only the sidecar.
+        sidecar.update(&mut app, |menu, ctx| {
+            menu.handle_action(&MenuAction::Close(false), ctx);
+        });
+
+        workspace.read(&app, |workspace, ctx| {
+            let hovered_index = workspace
+                .tab_right_click_menu
+                .read(ctx, |menu, _| menu.hovered_index());
+            assert!(hovered_index.is_some());
+            assert!(workspace.show_tab_right_click_menu.is_some());
+            assert!(!workspace.show_move_to_group_sidecar);
         });
     });
 }
