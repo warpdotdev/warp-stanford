@@ -12,10 +12,12 @@ use warpui::elements::{
     Align, ConstrainedBox, Element, Flex, ParentElement, Rect, SavePosition, Stack,
 };
 use warpui::platform::WindowStyle;
+use warpui::text_layout::{ClipConfig, ClipDirection, ClipStyle};
 use warpui::{App, AppContext, Entity, EntityIdSet, TypedActionView, View, WindowInvalidation};
 
 use super::{
-    HistoryInputSuggestion, InputSuggestions, TabCompletionsPreselectOption, add_item_text_to_row,
+    HistoryInputSuggestion, InputSuggestions, ItemIconType, TabCompletionsPreselectOption,
+    add_item_text_to_row,
 };
 use crate::ai::blocklist::AIQueryHistory;
 use crate::input_suggestions::{HistoryOrder, filter_tab_suggestions};
@@ -535,4 +537,24 @@ fn item_text_without_description_is_bounded_by_the_row() {
 
     assert_eq!(text_width, 300.);
     assert_eq!(description_width, None);
+}
+
+#[test]
+fn file_and_folder_names_are_clipped_from_the_start() {
+    let start_ellipsis = Some(ClipConfig {
+        direction: ClipDirection::Start,
+        style: ClipStyle::Ellipsis,
+    });
+
+    assert_eq!(ItemIconType::File.display_text_clip(), start_ellipsis);
+    assert_eq!(ItemIconType::Folder.display_text_clip(), start_ellipsis);
+    for icon_type in [
+        ItemIconType::Option,
+        ItemIconType::Argument,
+        ItemIconType::SubCommand,
+        ItemIconType::GitBranch,
+        ItemIconType::AIQuery,
+    ] {
+        assert_eq!(icon_type.display_text_clip(), None);
+    }
 }

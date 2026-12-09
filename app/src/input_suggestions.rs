@@ -25,6 +25,7 @@ use warpui::elements::{
     UniformList, UniformListState, XAxisAnchor, YAxisAnchor,
 };
 use warpui::fonts::{Cache, Properties, Weight};
+use warpui::text_layout::{ClipConfig, ClipDirection, ClipStyle};
 use warpui::ui_components::components::{Coords, UiComponent, UiComponentStyles};
 use warpui::{
     AppContext, Entity, SingletonEntity, TypedActionView, View, ViewContext, WeakViewHandle,
@@ -172,6 +173,23 @@ impl ItemIconType {
                 FILE_FOLDER_ICON_PADDING_RIGHT - ICON_PADDING_RIGHT
             }
             _ => 0.,
+        }
+    }
+
+    /// How to clip an item's text when it is wider than the row, or `None` to keep the default
+    /// fade at the end. File and folder names that share a long prefix usually differ near the
+    /// end, so those rows drop the front of the name behind an ellipsis to keep the end visible.
+    pub fn display_text_clip(&self) -> Option<ClipConfig> {
+        match self {
+            ItemIconType::File | ItemIconType::Folder => Some(ClipConfig {
+                direction: ClipDirection::Start,
+                style: ClipStyle::Ellipsis,
+            }),
+            ItemIconType::Option
+            | ItemIconType::Argument
+            | ItemIconType::SubCommand
+            | ItemIconType::GitBranch
+            | ItemIconType::AIQuery => None,
         }
     }
 }
@@ -853,6 +871,13 @@ impl InputSuggestions {
 
                                     display_text =
                                         display_text.with_single_highlight(highlight, matches);
+                                }
+                                if let Some(clip) = item
+                                    .icon_type
+                                    .as_ref()
+                                    .and_then(ItemIconType::display_text_clip)
+                                {
+                                    display_text = display_text.with_clip(clip);
                                 }
                                 display_text.finish()
                             };
