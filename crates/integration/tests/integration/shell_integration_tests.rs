@@ -84,6 +84,7 @@ integration_tests! {
     test_terminal_announces_capabilities_to_shell,
     // Tests bash-specific behavior.
     test_bash_bootstraps_with_prompt_command_array,
+    test_bash_bootstraps_with_prompt_command_array_with_empty_first_element,
     test_bash_bootstraps_with_prompt_command_array_that_sets_ps1,
     // Test runs only on zsh.
     test_color_overrides_in_prompt_dont_crash,

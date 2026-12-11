@@ -272,6 +272,7 @@ fn register_tests() -> HashMap<&'static str, BoxedBuilderFn> {
     register_test!(test_launch_config_restore_keeps_existing_group_contiguous);
     register_test!(test_find_query_not_evaluated_on_terminal_mode_change);
     register_test!(test_bash_bootstraps_with_prompt_command_array);
+    register_test!(test_bash_bootstraps_with_prompt_command_array_with_empty_first_element);
     register_test!(test_bash_bootstraps_with_prompt_command_array_that_sets_ps1);
     register_test!(test_zsh_bootstraps_with_nounset_option);
     register_test!(test_zsh_cursor_mode_vi_bindings_do_not_corrupt_commands);
