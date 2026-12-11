@@ -1,5 +1,7 @@
 //! Integration tests for bootstrapping logic.
 
+use std::collections::HashMap;
+
 use settings::Setting as _;
 use version_compare::Cmp;
 use warp::cmd_or_ctrl_shift;
@@ -367,6 +369,66 @@ pub fn test_zsh_bootstraps_with_nounset_option() -> Builder {
             "echo 'nounset test passed'".to_string(),
             ExpectedExitStatus::Success,
             "nounset test passed",
+        ))
+}
+
+fn zsh_only() -> bool {
+    let (starter, _) = current_shell_starter_and_version();
+    matches!(starter.shell_type(), shell::ShellType::Zsh)
+}
+
+fn honor_ps1_user_defaults() -> HashMap<String, String> {
+    HashMap::from([(HonorPS1::storage_key().to_owned(), true.to_string())])
+}
+
+const PRINT_CONDA_CHANGEPS1: &str = r#"echo "CONDA_CHANGEPS1=${CONDA_CHANGEPS1-unset}""#;
+
+/// Regression test for https://github.com/warpdotdev/warp/issues/3474: with the Warp prompt, zsh
+/// sessions set `CONDA_CHANGEPS1=false` so `conda activate` doesn't edit a prompt Warp never shows.
+pub fn test_zsh_warp_prompt_disables_conda_changeps1() -> Builder {
+    new_builder()
+        .set_should_run_test(zsh_only)
+        .with_step(wait_until_bootstrapped_single_pane_for_tab(0))
+        .with_step(execute_command_for_single_terminal_in_tab(
+            0,
+            PRINT_CONDA_CHANGEPS1.to_string(),
+            ExpectedExitStatus::Success,
+            "CONDA_CHANGEPS1=false",
+        ))
+}
+
+/// Regression test for https://github.com/warpdotdev/warp/issues/3474: when the user's PS1 is
+/// honored, Warp must not set `CONDA_CHANGEPS1`, so `conda activate` adds "(env) " to the prompt.
+pub fn test_zsh_honor_ps1_leaves_conda_changeps1_unset() -> Builder {
+    new_builder()
+        .set_should_run_test(zsh_only)
+        .with_user_defaults(honor_ps1_user_defaults())
+        .with_step(wait_until_bootstrapped_single_pane_for_tab(0))
+        .with_step(execute_command_for_single_terminal_in_tab(
+            0,
+            PRINT_CONDA_CHANGEPS1.to_string(),
+            ExpectedExitStatus::Success,
+            "CONDA_CHANGEPS1=unset",
+        ))
+}
+
+/// Regression test for https://github.com/warpdotdev/warp/issues/3474: when the user's PS1 is
+/// honored, a `CONDA_CHANGEPS1` value from the user's rc file is kept even though the bootstrap
+/// script runs after the rc files.
+pub fn test_zsh_honor_ps1_keeps_user_conda_changeps1() -> Builder {
+    new_builder()
+        .set_should_run_test(zsh_only)
+        .with_user_defaults(honor_ps1_user_defaults())
+        .with_setup(|utils| {
+            let dir = utils.test_dir();
+            write_rc_files_for_test(dir, "export CONDA_CHANGEPS1=true", [ShellRcType::Zsh]);
+        })
+        .with_step(wait_until_bootstrapped_single_pane_for_tab(0))
+        .with_step(execute_command_for_single_terminal_in_tab(
+            0,
+            PRINT_CONDA_CHANGEPS1.to_string(),
+            ExpectedExitStatus::Success,
+            "CONDA_CHANGEPS1=true",
         ))
 }
 
