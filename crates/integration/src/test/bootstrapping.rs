@@ -403,6 +403,55 @@ pub fn test_zsh_bootstraps_with_nounset_option() -> Builder {
         ))
 }
 
+/// Builds a test where the user's rc file enables `noclobber`, which makes a plain `>` refuse to
+/// overwrite an existing file. The bootstrap script's precmd must still clear the generator PID
+/// files. The first command fills the started-PIDs file with a fake PID (one that can't belong to
+/// a real process, because the next preexec kills any PID left in the file), and the second
+/// command prints the file after a precmd has run in between.
+fn noclobber_clears_generator_pid_files_test(
+    shell_type: ShellType,
+    rc_contents: &'static str,
+) -> Builder {
+    new_builder()
+        .set_should_run_test(move || {
+            let (starter, _) = current_shell_starter_and_version();
+            starter.shell_type() == shell_type
+        })
+        .with_setup(move |utils| {
+            let rc_type = match shell_type {
+                ShellType::Zsh => ShellRcType::Zsh,
+                _ => ShellRcType::Bash,
+            };
+            let dir = utils.test_dir();
+            write_rc_files_for_test(dir, rc_contents, [rc_type]);
+        })
+        .with_step(wait_until_bootstrapped_single_pane_for_tab(0))
+        .with_step(execute_command_for_single_terminal_in_tab(
+            0,
+            r#"_WARP_GENERATOR_PIDS_STARTED_TMP_FILE="$(command -p mktemp)"; echo 999999999 >> "$_WARP_GENERATOR_PIDS_STARTED_TMP_FILE""#.to_string(),
+            ExpectedExitStatus::Success,
+            (),
+        ))
+        .with_step(execute_command_for_single_terminal_in_tab(
+            0,
+            r#"echo "pids=[$(<"$_WARP_GENERATOR_PIDS_STARTED_TMP_FILE")]""#.to_string(),
+            ExpectedExitStatus::Success,
+            "pids=[]",
+        ))
+}
+
+/// Ensures zsh's precmd clears the generator PID files when the user's `.zshrc` has
+/// `setopt noclobber`.
+pub fn test_zsh_noclobber_clears_generator_pid_files() -> Builder {
+    noclobber_clears_generator_pid_files_test(ShellType::Zsh, "setopt noclobber")
+}
+
+/// Ensures bash's precmd clears the generator PID files when the user's `.bashrc` has
+/// `set -o noclobber`.
+pub fn test_bash_noclobber_clears_generator_pid_files() -> Builder {
+    noclobber_clears_generator_pid_files_test(ShellType::Bash, "set -o noclobber")
+}
+
 /// Regression test for https://github.com/warpdotdev/warp/issues/7099: a `.zshrc` that enables
 /// vi-mode key bindings via `autoload -Uz cursor_mode; cursor_mode` (mirroring the reporter's
 /// exact repro; prezto's `init.zsh` does the same thing) must not leak leftover buffer content,
