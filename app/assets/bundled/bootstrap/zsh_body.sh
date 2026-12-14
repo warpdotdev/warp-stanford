@@ -1013,6 +1013,7 @@ if [[ -z $WARP_BOOTSTRAPPED ]]; then
     RPROMPT="$SAVED_RPROMPT"
     WARP_HONOR_PS1=1
 
+    warp_update_conda_changeps1
     warp_update_prompt_vars
     zle .reset-prompt
   }
@@ -1027,6 +1028,7 @@ if [[ -z $WARP_BOOTSTRAPPED ]]; then
   function warp_change_prompt_modes_to_warp_prompt() {
     WARP_HONOR_PS1=0
 
+    warp_update_conda_changeps1
     warp_update_prompt_vars
     zle .reset-prompt
   }
@@ -1463,10 +1465,25 @@ esac
 
   WARP_BOOTSTRAPPED=1
 
-  # Unset the prompt environment variable: Warp doesn't render the user's default prompt.
-  # We explicitly unset this for performance optimizations and so that the we can read the
-  # command directly from the command grid without having to parse the prompt.
-  export CONDA_CHANGEPS1=false
+  WARP_USER_CONDA_CHANGEPS1_IS_SET=${+CONDA_CHANGEPS1}
+  WARP_USER_CONDA_CHANGEPS1="${CONDA_CHANGEPS1-}"
+
+  # With the Warp prompt, stop conda from adding "(env) " to PS1: Warp doesn't render the user's
+  # prompt, so this is a performance optimization and lets us read the command directly from the
+  # command grid without having to parse the prompt. When the user's prompt is honored, restore
+  # their own setting so `conda activate` shows the environment as in other terminals (#3474).
+  warp_update_conda_changeps1() {
+    if [[ "${WARP_HONOR_PS1:-}" == "1" ]]; then
+      if [[ "$WARP_USER_CONDA_CHANGEPS1_IS_SET" == "1" ]]; then
+        export CONDA_CHANGEPS1="$WARP_USER_CONDA_CHANGEPS1"
+      else
+        unset CONDA_CHANGEPS1
+      fi
+    else
+      export CONDA_CHANGEPS1=false
+    fi
+  }
+  warp_update_conda_changeps1
 
   warp_update_prompt_vars
 
