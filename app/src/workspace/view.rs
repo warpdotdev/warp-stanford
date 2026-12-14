@@ -10479,6 +10479,18 @@ impl Workspace {
         }
     }
 
+    fn is_pointer_over_move_to_group_row(&self, ctx: &ViewContext<Self>) -> bool {
+        self.tab_right_click_menu.read(ctx, |menu, _| {
+            menu.items().iter().any(|item| {
+                matches!(
+                    item,
+                    MenuItem::Item(fields)
+                        if fields.label() == MOVE_TO_GROUP_LABEL && fields.is_mouse_over()
+                )
+            })
+        })
+    }
+
     fn hide_move_to_group_sidecar(&mut self, ctx: &mut ViewContext<Self>) {
         if !self.show_move_to_group_sidecar {
             return;
@@ -10551,6 +10563,16 @@ impl Workspace {
                     menu.set_safe_zone_target(None);
                     menu.set_submenu_being_shown_for_item_index(None);
                 });
+                // A click outside the sidecar dismisses it, including a click on
+                // the "Move to group" row that opened it. Re-open the sidecar
+                // only if the pointer is on that row now. The parent menu's
+                // hovered index isn't enough: it keeps pointing at the row after
+                // the pointer leaves, so Escape or a click elsewhere would
+                // re-open the sidecar. A click outside both menus also closes
+                // the parent menu, so this is a no-op there.
+                if !*via_select_item && self.is_pointer_over_move_to_group_row(ctx) {
+                    self.update_move_to_group_sidecar(ctx);
+                }
                 ctx.notify();
             }
             MenuEvent::ItemHovered | MenuEvent::ItemSelected => {}

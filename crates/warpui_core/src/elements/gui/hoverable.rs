@@ -138,6 +138,13 @@ impl MouseState {
         self.is_mouse_over_element
     }
 
+    /// Sets whether the mouse is over the element, for tests that can't send
+    /// real mouse events.
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn set_mouse_over_element_for_test(&mut self, is_mouse_over_element: bool) {
+        self.is_mouse_over_element = is_mouse_over_element;
+    }
+
     pub fn reset_hover_state(&mut self) {
         self.is_hovered = false;
     }
