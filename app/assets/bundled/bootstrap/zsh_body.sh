@@ -347,11 +347,13 @@ if [[ -z $WARP_BOOTSTRAPPED ]]; then
       fi
 
       # If the files for tracking generator PIDs exist, clear them.
+      # Use `>|` so this still works if the user's rc file enables `noclobber`, which makes a
+      # plain `>` refuse to overwrite an existing file.
       if [[ -n $_WARP_GENERATOR_PIDS_STARTED_TMP_FILE && -f $_WARP_GENERATOR_PIDS_STARTED_TMP_FILE ]]; then
-          echo "" > $_WARP_GENERATOR_PIDS_STARTED_TMP_FILE
+          echo "" >| $_WARP_GENERATOR_PIDS_STARTED_TMP_FILE
         fi
         if [[ -n $_WARP_GENERATOR_PIDS_COMPLETED_TMP_FILE && -f $_WARP_GENERATOR_PIDS_COMPLETED_TMP_FILE ]]; then
-          echo "" > $_WARP_GENERATOR_PIDS_COMPLETED_TMP_FILE
+          echo "" >| $_WARP_GENERATOR_PIDS_COMPLETED_TMP_FILE
         fi
 
       # Reset the custom kill-buffer binding as the user's zshrc (which is sourced after zshrc_warp)

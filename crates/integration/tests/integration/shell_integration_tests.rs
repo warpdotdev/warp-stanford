@@ -91,6 +91,9 @@ integration_tests! {
     // Tests zsh-specific behavior with nounset option.
     test_zsh_bootstraps_with_nounset_option,
     test_zsh_cursor_mode_vi_bindings_do_not_corrupt_commands,
+    // Tests that precmd clears the generator PID files when the user enables noclobber.
+    test_zsh_noclobber_clears_generator_pid_files,
+    test_bash_noclobber_clears_generator_pid_files,
     // Tests PowerShell-specific behavior with PSReadLine's vi edit mode.
     test_pwsh_vi_edit_mode_does_not_corrupt_commands,
 
