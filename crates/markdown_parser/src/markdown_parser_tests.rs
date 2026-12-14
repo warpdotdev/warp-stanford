@@ -3158,3 +3158,97 @@ fn test_parse_html_comment_with_trailing_same_line_content_is_not_block() {
         ])]
     );
 }
+
+#[test]
+fn test_ins_tag_is_underlined() {
+    assert_eq!(
+        test_parse_markdown("This is <ins>inserted</ins>"),
+        vec![FormattedTextLine::Line(vec![
+            FormattedTextFragment::plain_text("This is "),
+            FormattedTextFragment::underline("inserted"),
+        ])]
+    );
+}
+
+#[test]
+fn test_strikethrough_html_tags() {
+    for (open, close) in [
+        ("<s>", "</s>"),
+        ("<del>", "</del>"),
+        ("<strike>", "</strike>"),
+    ] {
+        let source = format!("This is {open}removed{close} text");
+        assert_eq!(
+            test_parse_markdown(&source),
+            vec![FormattedTextLine::Line(vec![
+                FormattedTextFragment::plain_text("This is "),
+                FormattedTextFragment::strikethrough("removed"),
+                FormattedTextFragment::plain_text(" text"),
+            ])],
+            "{open}"
+        );
+    }
+}
+
+#[test]
+fn test_html_style_tags_nest_with_other_formatting() {
+    let lines = test_parse_markdown("<del>**gone**</del> and <ins>*new*</ins>");
+    let FormattedTextLine::Line(fragments) = &lines[0] else {
+        panic!("expected a line");
+    };
+    let gone = fragments.iter().find(|f| f.text == "gone").unwrap();
+    assert!(gone.styles.strikethrough);
+    assert!(gone.styles.weight.is_some_and(|w| w.is_at_least_bold()));
+    let new = fragments.iter().find(|f| f.text == "new").unwrap();
+    assert!(new.styles.underline);
+    assert!(new.styles.italic);
+}
+
+#[test]
+fn test_html_style_tags_combine() {
+    let lines = test_parse_markdown("<u><del>both</del></u>");
+    let FormattedTextLine::Line(fragments) = &lines[0] else {
+        panic!("expected a line");
+    };
+    let both = fragments.iter().find(|f| f.text == "both").unwrap();
+    assert!(both.styles.underline && both.styles.strikethrough);
+}
+
+#[test]
+fn test_unmatched_html_style_tags_stay_literal() {
+    assert_eq!(
+        test_parse_markdown("a </del> b"),
+        vec![FormattedTextLine::Line(vec![
+            FormattedTextFragment::plain_text("a </del> b")
+        ])]
+    );
+    assert_eq!(
+        test_parse_markdown("a <del>b"),
+        vec![FormattedTextLine::Line(vec![
+            FormattedTextFragment::plain_text("a <del>b")
+        ])]
+    );
+}
+
+#[test]
+fn test_mismatched_html_style_tags_are_not_paired() {
+    let lines = test_parse_markdown("<del>text</ins>");
+    let FormattedTextLine::Line(fragments) = &lines[0] else {
+        panic!("expected a line");
+    };
+    assert!(
+        fragments
+            .iter()
+            .all(|f| !f.styles.strikethrough && !f.styles.underline)
+    );
+}
+
+#[test]
+fn test_html_style_tags_inside_code_span_are_literal() {
+    assert_eq!(
+        test_parse_markdown("`<del>x</del>`"),
+        vec![FormattedTextLine::Line(vec![
+            FormattedTextFragment::inline_code("<del>x</del>")
+        ])]
+    );
+}

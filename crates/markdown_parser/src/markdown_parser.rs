@@ -1100,8 +1100,8 @@ fn parse_inline_impl<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
             InlineToken::LinkEnd => {
                 input = parse_link(&mut state, remaining);
             }
-            InlineToken::UnderlineEnd => {
-                input = parse_underline(&mut state, remaining);
+            InlineToken::HtmlTagEnd(tag) => {
+                input = parse_html_tag(&mut state, remaining, tag);
             }
         }
         previous_source_char = last_source_char;
@@ -1362,39 +1362,41 @@ fn parse_link_target<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
     Ok((input, target))
 }
 
-/// Parses underlined text using the same logic as parse_link.
-fn parse_underline<'a>(state: &mut InlineState, remaining: &'a str) -> &'a str {
-    let Some((underline_start_index, underline_start)) = state
+/// Parses text wrapped in an inline HTML styling tag (`<u>`, `<ins>`, `<s>`, `<del>` or
+/// `<strike>`) using the same logic as parse_link.
+fn parse_html_tag<'a>(state: &mut InlineState, remaining: &'a str, tag: HtmlTag) -> &'a str {
+    let start_kind = DelimiterKind::HtmlTagStart(tag);
+    let Some((tag_start_index, tag_start)) = state
         .delimiters
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, delimiter)| delimiter.kind == DelimiterKind::UnderlineStart)
+        .find(|(_, delimiter)| delimiter.kind == start_kind)
     else {
-        // If there's no underline start, treat this as a literal `</u>`.
-        state.push_text("</u>");
+        // If there's no matching start tag, treat this as a literal closing tag.
+        state.push_text(tag.close());
         return remaining;
     };
 
-    if !underline_start.active {
-        // If the start is inactive, remove it - this prevents nested underlines.
-        state.delimiters.remove(underline_start_index);
-        state.push_text("</u>");
+    if !tag_start.active {
+        // If the start is inactive, remove it - this prevents nested identical tags.
+        state.delimiters.remove(tag_start_index);
+        state.push_text(tag.close());
         return remaining;
     }
 
-    let underline_start_node = underline_start.node_index;
-    state.backtrack_styles(underline_start_node, |styles| styles.underline = true);
-    process_emphasis(state, Some(underline_start_index));
+    let tag_start_node = tag_start.node_index;
+    state.backtrack_styles(tag_start_node, |styles| tag.apply_style(styles));
+    process_emphasis(state, Some(tag_start_index));
 
-    state.delimiters.remove(underline_start_index);
-    for delimiter in &mut state.delimiters[..underline_start_index] {
-        if delimiter.kind == DelimiterKind::UnderlineStart {
+    state.delimiters.remove(tag_start_index);
+    for delimiter in &mut state.delimiters[..tag_start_index] {
+        if delimiter.kind == start_kind {
             delimiter.active = false;
         }
     }
 
-    state.remove_node(underline_start_node);
+    state.remove_node(tag_start_node);
     state.last_node_closed = true;
     remaining
 }
@@ -1453,8 +1455,11 @@ fn process_emphasis(state: &mut InlineState, stack_bottom: Option<usize>) {
                 let (bold, italic, strikethrough, underline, consumed_delimiters) =
                     if opener.kind == DelimiterKind::Strikethrough {
                         (false, false, true, false, opener.count)
-                    } else if opener.kind == DelimiterKind::UnderlineStart {
-                        (false, false, false, true, 1)
+                    } else if let DelimiterKind::HtmlTagStart(tag) = opener.kind {
+                        match tag.style() {
+                            HtmlTagStyle::Underline => (false, false, false, true, 1),
+                            HtmlTagStyle::Strikethrough => (false, false, true, false, 1),
+                        }
                     } else if opener.count >= 2 && closer.count >= 2 {
                         (true, false, false, false, 2)
                     } else {
@@ -1637,8 +1642,8 @@ fn parse_inline_token<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
             parse_inline_token_underscore,
             parse_inline_token_strikethrough,
             parse_inline_token_autolink,
-            parse_inline_token_underline_start,
-            parse_inline_token_underline_end,
+            parse_inline_token_html_tag_start,
+            parse_inline_token_html_tag_end,
             whitespace,
             text,
             // This _must_ be the last parser in the chain. It unconditionally consumes a single
@@ -1721,27 +1726,42 @@ fn parse_inline_token_link_end<'a, E: ContextError<&'a str> + ParseError<&'a str
     context("link_end", map(tag("]"), |_| InlineToken::LinkEnd))(input)
 }
 
-/// Parse an underline-start delimiter.
-fn parse_inline_token_underline_start<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
+/// Parse an opening inline HTML styling tag, such as `<u>` or `<del>`.
+fn parse_inline_token_html_tag_start<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
     input: &'a str,
 ) -> IResult<&'a str, InlineToken<'a>, E> {
-    context(
-        "underline_start",
-        map(tag("<u>"), |_| InlineToken::Delimiter {
-            kind: DelimiterKind::UnderlineStart,
-            count: 1,
-        }),
-    )(input)
+    context("html_tag_start", |input: &'a str| {
+        HtmlTag::ALL
+            .iter()
+            .find_map(|&tag| {
+                input.strip_prefix(tag.open()).map(|rest| {
+                    (
+                        rest,
+                        InlineToken::Delimiter {
+                            kind: DelimiterKind::HtmlTagStart(tag),
+                            count: 1,
+                        },
+                    )
+                })
+            })
+            .ok_or_else(|| nom::Err::Error(E::from_error_kind(input, ErrorKind::Tag)))
+    })(input)
 }
 
-/// Parse an underline-end delimiter.
-fn parse_inline_token_underline_end<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
+/// Parse a closing inline HTML styling tag, such as `</u>` or `</del>`.
+fn parse_inline_token_html_tag_end<'a, E: ContextError<&'a str> + ParseError<&'a str>>(
     input: &'a str,
 ) -> IResult<&'a str, InlineToken<'a>, E> {
-    context(
-        "underline_end",
-        map(tag("</u>"), |_| InlineToken::UnderlineEnd),
-    )(input)
+    context("html_tag_end", |input: &'a str| {
+        HtmlTag::ALL
+            .iter()
+            .find_map(|&tag| {
+                input
+                    .strip_prefix(tag.close())
+                    .map(|rest| (rest, InlineToken::HtmlTagEnd(tag)))
+            })
+            .ok_or_else(|| nom::Err::Error(E::from_error_kind(input, ErrorKind::Tag)))
+    })(input)
 }
 
 /// Helper to parse a run of delimiters.
@@ -1788,8 +1808,9 @@ enum InlineToken<'a> {
     AutoLink(String),
     /// A closing `]` bracket, which triggers link parsing.
     LinkEnd,
-    /// A closing </u>, which triggers underline parsing.
-    UnderlineEnd,
+    /// A closing inline HTML styling tag such as `</u>` or `</del>`, which triggers parsing of
+    /// the matching start tag.
+    HtmlTagEnd(HtmlTag),
     /// An HTML comment, which is discarded rather than rendered.
     Comment,
     /// An HTML break tag, emitted as a newline.
@@ -1851,7 +1872,7 @@ impl Delimiter {
             }
             // The GFM spec doesn't fully specify how strikethrough works, so treat it like asterisks.
             DelimiterKind::Strikethrough => left_flanking,
-            DelimiterKind::UnderlineStart => left_flanking,
+            DelimiterKind::HtmlTagStart(_) => left_flanking,
         };
 
         let can_close = match kind {
@@ -1861,7 +1882,7 @@ impl Delimiter {
                 right_flanking && (!left_flanking || followed_by_punctuation)
             }
             DelimiterKind::Strikethrough => right_flanking,
-            DelimiterKind::UnderlineStart => right_flanking,
+            DelimiterKind::HtmlTagStart(_) => right_flanking,
         };
 
         Self {
@@ -1912,7 +1933,69 @@ enum DelimiterKind {
     Underscore,
     LinkStart,
     Strikethrough,
-    UnderlineStart,
+    /// An opening inline HTML styling tag.
+    HtmlTagStart(HtmlTag),
+}
+
+/// Inline HTML tags that apply an existing text style to their contents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum HtmlTag {
+    U,
+    Ins,
+    S,
+    Del,
+    Strike,
+}
+
+/// The text style an [`HtmlTag`] applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HtmlTagStyle {
+    Underline,
+    Strikethrough,
+}
+
+impl HtmlTag {
+    const ALL: [HtmlTag; 5] = [
+        HtmlTag::U,
+        HtmlTag::Ins,
+        HtmlTag::S,
+        HtmlTag::Del,
+        HtmlTag::Strike,
+    ];
+
+    fn open(self) -> &'static str {
+        match self {
+            HtmlTag::U => "<u>",
+            HtmlTag::Ins => "<ins>",
+            HtmlTag::S => "<s>",
+            HtmlTag::Del => "<del>",
+            HtmlTag::Strike => "<strike>",
+        }
+    }
+
+    fn close(self) -> &'static str {
+        match self {
+            HtmlTag::U => "</u>",
+            HtmlTag::Ins => "</ins>",
+            HtmlTag::S => "</s>",
+            HtmlTag::Del => "</del>",
+            HtmlTag::Strike => "</strike>",
+        }
+    }
+
+    fn style(self) -> HtmlTagStyle {
+        match self {
+            HtmlTag::U | HtmlTag::Ins => HtmlTagStyle::Underline,
+            HtmlTag::S | HtmlTag::Del | HtmlTag::Strike => HtmlTagStyle::Strikethrough,
+        }
+    }
+
+    fn apply_style(self, styles: &mut FormattedTextStyles) {
+        match self.style() {
+            HtmlTagStyle::Underline => styles.underline = true,
+            HtmlTagStyle::Strikethrough => styles.strikethrough = true,
+        }
+    }
 }
 
 impl DelimiterKind {
@@ -1925,7 +2008,7 @@ impl DelimiterKind {
             // According to https://github.github.com/gfm/#strikethrough-extension-, 3 or more
             // tildes do not create strikethrough.
             DelimiterKind::Strikethrough => count <= 2,
-            DelimiterKind::UnderlineStart => count == 1,
+            DelimiterKind::HtmlTagStart(_) => count == 1,
         }
     }
 
@@ -1935,7 +2018,7 @@ impl DelimiterKind {
             DelimiterKind::Underscore => "_",
             DelimiterKind::LinkStart => "[",
             DelimiterKind::Strikethrough => "~",
-            DelimiterKind::UnderlineStart => "<u>",
+            DelimiterKind::HtmlTagStart(tag) => tag.open(),
         }
     }
 }
