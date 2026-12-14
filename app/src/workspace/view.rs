@@ -724,6 +724,7 @@ const MOBILE_OVERLAY_SCRIM_ALPHA: u8 = 128;
 
 pub const NEW_TAB_BUTTON_POSITION_ID: &str = "new_tab_button";
 pub const NEW_SESSION_MENU_BUTTON_POSITION_ID: &str = "new_session_menu_button";
+pub const TOOLS_PANEL_SETTINGS_BUTTON_POSITION_ID: &str = "left_panel:settings_button";
 
 /// Save position for the feature-intro popover, so the changelog chip can float
 /// just above it (see `feature_intro_chip_positioning`).
@@ -3543,7 +3544,7 @@ impl Workspace {
             ai_fact_view,
             left_panel_open: false,
             vertical_tabs_panel_open: false,
-            vertical_tabs_panel: Default::default(),
+            vertical_tabs_panel: VerticalTabsPanelState::with_saved_width(ctx),
             left_panel_view,
             left_panel_views,
             right_panel_view,
@@ -3915,6 +3916,19 @@ impl Workspace {
             | TabSettingsChangedEvent::HideTitleBarSearchBarInVerticalTabs { .. } => {
                 ctx.notify();
             }
+            TabSettingsChangedEvent::VerticalTabsPanelWidth { .. } => {
+                self.vertical_tabs_panel.apply_saved_width(ctx);
+                ctx.notify();
+            }
+            TabSettingsChangedEvent::LockVerticalTabsPanelWidth { .. } => {
+                if *TabSettings::as_ref(ctx).lock_vertical_tabs_panel_width {
+                    // The dragbar is about to disappear, so it can no longer finish a drag or
+                    // restore the cursor it set on hover.
+                    self.vertical_tabs_panel.cancel_resize(ctx);
+                    ctx.reset_cursor();
+                }
+                ctx.notify();
+            }
             TabSettingsChangedEvent::VerticalTabsShowDetailsOnHover { .. } => {
                 if !*TabSettings::as_ref(ctx).vertical_tabs_show_details_on_hover {
                     self.vertical_tabs_panel.clear_detail_sidecar();
@@ -4163,6 +4177,13 @@ impl Workspace {
                             );
                         }
                     });
+
+                // Re-added tabs can join a group and expand it, so put back the saved state.
+                for group_snapshot in &window_snapshot.tab_groups {
+                    if let Some(group) = self.tab_groups.get_mut(&group_snapshot.id) {
+                        group.collapsed = group_snapshot.collapsed;
+                    }
+                }
 
                 if self.tab_count() == 0 {
                     if self.should_trigger_get_started_onboarding(ctx) {
@@ -10458,6 +10479,18 @@ impl Workspace {
         }
     }
 
+    fn is_pointer_over_move_to_group_row(&self, ctx: &ViewContext<Self>) -> bool {
+        self.tab_right_click_menu.read(ctx, |menu, _| {
+            menu.items().iter().any(|item| {
+                matches!(
+                    item,
+                    MenuItem::Item(fields)
+                        if fields.label() == MOVE_TO_GROUP_LABEL && fields.is_mouse_over()
+                )
+            })
+        })
+    }
+
     fn hide_move_to_group_sidecar(&mut self, ctx: &mut ViewContext<Self>) {
         if !self.show_move_to_group_sidecar {
             return;
@@ -10530,6 +10563,16 @@ impl Workspace {
                     menu.set_safe_zone_target(None);
                     menu.set_submenu_being_shown_for_item_index(None);
                 });
+                // A click outside the sidecar dismisses it, including a click on
+                // the "Move to group" row that opened it. Re-open the sidecar
+                // only if the pointer is on that row now. The parent menu's
+                // hovered index isn't enough: it keeps pointing at the row after
+                // the pointer leaves, so Escape or a click elsewhere would
+                // re-open the sidecar. A click outside both menus also closes
+                // the parent menu, so this is a no-op there.
+                if !*via_select_item && self.is_pointer_over_move_to_group_row(ctx) {
+                    self.update_move_to_group_sidecar(ctx);
+                }
                 ctx.notify();
             }
             MenuEvent::ItemHovered | MenuEvent::ItemSelected => {}
@@ -15399,6 +15442,11 @@ impl Workspace {
 
     pub fn is_left_panel_open(&self, ctx: &AppContext) -> bool {
         self.active_tab_pane_group().as_ref(ctx).left_panel_open
+    }
+
+    #[cfg(feature = "integration_tests")]
+    pub(crate) fn left_panel_active_view(&self, ctx: &AppContext) -> ToolPanelView {
+        self.left_panel_view.as_ref(ctx).active_view()
     }
 
     fn is_readonly_shared_session_active(&self, ctx: &mut ViewContext<Self>) -> bool {
@@ -23525,6 +23573,11 @@ impl Workspace {
                 .set
                 .insert(flags::USE_LATEST_USER_PROMPT_AS_CONVERSATION_TITLE_IN_TAB_NAMES_FLAG);
         }
+        if *tab_settings.lock_vertical_tabs_panel_width {
+            context
+                .set
+                .insert(flags::LOCK_VERTICAL_TABS_PANEL_WIDTH_FLAG);
+        }
         if self.should_show_session_config_tab_config_chip() {
             context
                 .set
@@ -25179,6 +25232,15 @@ impl TypedActionView for Workspace {
                     ctx
                 );
                 ctx.notify();
+            }
+            SaveVerticalTabsPanelWidth(width) => {
+                TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                    report_if_error!(
+                        settings
+                            .vertical_tabs_panel_width
+                            .set_value(Some(*width), ctx)
+                    );
+                });
             }
             ToggleVerticalTabsShowDetailsOnHover => {
                 let new_value = TabSettings::handle(ctx).update(ctx, |settings, ctx| {

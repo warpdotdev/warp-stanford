@@ -117,6 +117,7 @@ use crate::settings::{
 use crate::settings_view::flags;
 use crate::suggestions::ignored_suggestions_model::{IgnoredSuggestionsModel, SuggestionType};
 use crate::terminal::grid_size_util::grid_cell_dimensions;
+use crate::terminal::ligature_settings::should_use_ligature_rendering;
 use crate::terminal::model::block::BlockId;
 use crate::themes::theme::Fill;
 use crate::ui_components::avatar::{Avatar, AvatarContent};
@@ -262,11 +263,6 @@ pub fn init(ctx: &mut AppContext) {
             CustomAction::WindowsPaste,
             EditorAction::Paste,
             "Paste",
-            id!("EditorView") & !id!("IMEOpen"),
-        ),
-        FixedBinding::new(
-            "ctrl-y",
-            EditorAction::Yank,
             id!("EditorView") & !id!("IMEOpen"),
         ),
         FixedBinding::new(
@@ -820,17 +816,22 @@ pub fn init(ctx: &mut AppContext) {
         .with_context_predicate(id!("EditorView") & !id!("IMEOpen"))
         // VSCode only binds a default binding on Mac, see https://github.com/microsoft/vscode/blob/ceda6cc4856841f1550a60327a3eaf3a1d0c306a/src/vs/editor/contrib/linesOperations/browser/linesOperations.ts#L657.
         .with_mac_key_binding("cmd-delete"),
+        // Last-registered editable bindings win, so this must stay above `delete_all_left` for a
+        // saved `ctrl-y` on that action to beat Yank.
+        EditableBinding::new(
+            "editor_view:yank",
+            "Yank (last killed text)",
+            EditorAction::Yank,
+        )
+        .with_context_predicate(id!("EditorView") & !id!("IMEOpen"))
+        .with_key_binding("ctrl-y"),
         EditableBinding::new(
             "editor_view:delete_all_left",
             "Delete all left",
             EditorAction::DeleteAllLeft,
         )
         .with_context_predicate(id!("EditorView") & !id!("IMEOpen"))
-        // Intellij uses `ctrl-Y` to delete a line on Windows/Linux whereas VSCode uses
-        // `ctrl-shift-k`. We use the former because `ctrl-shift-k` would interfere with the binding
-        // to clear all blocks within the blocklist.
-        .with_mac_key_binding("cmd-backspace")
-        .with_linux_or_windows_key_binding("ctrl-y"),
+        .with_mac_key_binding("cmd-backspace"),
         EditableBinding::new(
             "editor_view:insert_newline",
             "Insert newline",
@@ -2945,6 +2946,10 @@ impl EditorView {
             line_height: self.line_height(font_cache, appearance),
             line_height_ratio: self.line_height_ratio(appearance),
             em_width: self.em_width(font_cache, appearance),
+            // The ligature setting governs the monospace (terminal) font; editors using another
+            // font, such as UI text fields, keep that font's standard ligatures.
+            disable_ligatures: self.font_family(appearance) == appearance.monospace_font_family()
+                && !should_use_ligature_rendering(ctx),
 
             autogrow: self.autogrow,
             is_empty: self.is_empty(ctx),
@@ -8473,8 +8478,8 @@ pub enum Event {
     /// Signifies that something has been pasted into the view
     Paste,
     MiddleClickPaste,
-    /// Emitted when the 'delete all left' keybinding is triggered (cmd-delete on mac, ctrl-y on
-    /// linux).
+    /// Emitted when the 'delete all left' keybinding is triggered (cmd-backspace on macOS; no
+    /// default on Linux/Windows).
     DeleteAllLeft,
     /// Notify the user that they're using a MacOS-style binding that conflicts with a non-MacOS-style binding.
     EmacsBindingUsed,

@@ -562,11 +562,7 @@ pub fn init(app: &mut AppContext) {
             CodeEditorViewAction::DeleteLineLeft,
         )
         .with_context_predicate(text_entry.clone())
-        // Intellij uses `ctrl-Y` to delete a line on Windows/Linux whereas VSCode uses
-        // `ctrl-shift-k`. We use the former because `ctrl-shift-k` would interfere with the binding
-        // to clear all blocks within the blocklist.
-        .with_mac_key_binding("cmd-backspace")
-        .with_linux_or_windows_key_binding("ctrl-y"),
+        .with_mac_key_binding("cmd-backspace"),
         EditableBinding::new(
             "editor_view:cut_all_right",
             "Cut all right",
@@ -619,6 +615,8 @@ pub fn init(app: &mut AppContext) {
 pub enum CodeEditorViewAction {
     UserTyped(UserInput<String>),
     VimUserTyped(UserInput<String>),
+    SetMarkedText(UserInput<String>),
+    ClearMarkedText,
     Enter,
     Delete,
     Backspace,
@@ -735,6 +733,8 @@ impl CodeEditorViewAction {
         match self {
             Self::UserTyped(_)
             | Self::VimUserTyped(_)
+            | Self::SetMarkedText(_)
+            | Self::ClearMarkedText
             | Self::Enter
             | Self::Delete
             | Self::Backspace
@@ -819,8 +819,23 @@ impl TypedActionView for CodeEditorView {
             return;
         }
 
+        // Mouse actions that move the cursor while a composition is live. Keyboard movement is
+        // already consumed by the IME while it is composing.
+        if matches!(
+            action,
+            SelectWord { .. }
+                | SelectLine { .. }
+                | SelectionStart { .. }
+                | SelectionUpdate(_)
+                | RightMouseDown { .. }
+        ) {
+            self.commit_ime_marked_text(ctx);
+        }
+
         match action {
             UserTyped(content) => self.user_insert(content, ctx),
+            SetMarkedText(marked_text) => self.set_ime_marked_text(marked_text, ctx),
+            ClearMarkedText => self.clear_ime_marked_text(ctx),
             VimUserTyped(content) => {
                 // Don't handle vim input when the find input is active
                 let allow_vim = match &self.find_bar {
@@ -1189,6 +1204,32 @@ impl RichTextAction<CodeEditorView> for CodeEditorViewAction {
             return None;
         }
         Some(CodeEditorViewAction::VimUserTyped(UserInput::new(chars)))
+    }
+
+    fn ime_set_marked_text(
+        marked_text: String,
+        _selected_range: Range<usize>,
+        view: &WeakViewHandle<CodeEditorView>,
+        ctx: &AppContext,
+    ) -> Option<Self> {
+        let view = view.upgrade(ctx)?;
+        if !view.as_ref(ctx).is_editable(ctx) {
+            return None;
+        }
+        Some(CodeEditorViewAction::SetMarkedText(UserInput::new(
+            marked_text,
+        )))
+    }
+
+    fn ime_clear_marked_text(
+        view: &WeakViewHandle<CodeEditorView>,
+        ctx: &AppContext,
+    ) -> Option<Self> {
+        let view = view.upgrade(ctx)?;
+        if !view.as_ref(ctx).is_editable(ctx) {
+            return None;
+        }
+        Some(CodeEditorViewAction::ClearMarkedText)
     }
 
     fn left_mouse_down(

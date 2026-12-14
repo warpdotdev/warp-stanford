@@ -15,7 +15,7 @@ use warp::integration_testing::terminal::{
     assert_active_block_command_for_single_terminal_in_tab,
     assert_long_running_block_executing_for_single_terminal_in_tab,
     clear_blocklist_to_remove_bootstrapped_blocks, execute_command_for_single_terminal_in_tab,
-    wait_until_bootstrapped_single_pane_for_tab,
+    execute_echo, wait_until_bootstrapped_single_pane_for_tab,
 };
 use warp::integration_testing::view_getters::{
     single_input_view_for_tab, single_terminal_view_for_tab,
@@ -334,6 +334,39 @@ PROMPT_COMMAND=('printf "\033]0;TEST_TAB_TITLE\a"' 'echo hello')
             ExpectedExitStatus::Success,
             (),
         ))
+        .with_step(tab_title_step(
+            "Assert the user's tab title used",
+            "TEST_TAB_TITLE".to_string(),
+        ))
+}
+
+/// systemd's `/etc/profile.d/80-systemd-osc-context.sh` (shipped on Ubuntu 26.04) builds
+/// `PROMPT_COMMAND` as an array with an empty first element. The first command after bootstrap
+/// must still get a preexec hook, so its block holds only the command and not its output.
+pub fn test_bash_bootstraps_with_prompt_command_array_with_empty_first_element() -> Builder {
+    new_builder()
+        .set_should_run_test(|| {
+            // Only run this one on bash
+            let (starter, version) = current_shell_starter_and_version();
+            matches!(starter.shell_type(), shell::ShellType::Bash)
+                && version_compare::compare_to(version, "5.1", Cmp::Ge).unwrap_or(false)
+        })
+        .with_setup(|utils| {
+            let dir = utils.test_dir();
+            write_rc_files_for_test(
+                dir,
+                r#"
+function set_test_tab_title() {
+    printf "\033]0;TEST_TAB_TITLE\a"
+}
+PROMPT_COMMAND+=('')
+PROMPT_COMMAND+=(set_test_tab_title)
+"#,
+                [ShellRcType::Bash],
+            );
+        })
+        .with_step(wait_until_bootstrapped_single_pane_for_tab(0))
+        .with_step(execute_echo(0))
         .with_step(tab_title_step(
             "Assert the user's tab title used",
             "TEST_TAB_TITLE".to_string(),

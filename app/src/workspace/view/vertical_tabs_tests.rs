@@ -8,22 +8,22 @@ use warpui::EntityId;
 use warpui::elements::PositionedElementOffsetBounds;
 
 use super::{
-    AgentTabTextPreference, SummaryPaneKind, SummaryPaneKindIcons, TerminalAgentText,
-    TerminalPrimaryLineData, TerminalPrimaryLineFont, VerticalTabsDetailTarget,
+    AgentTabTextPreference, MIN_PANEL_WIDTH, PANEL_WIDTH, SummaryPaneKind, SummaryPaneKindIcons,
+    TerminalAgentText, TerminalPrimaryLineData, TerminalPrimaryLineFont, VerticalTabsDetailTarget,
     VerticalTabsDetailTargetKind, VerticalTabsSummaryBranchEntry, VerticalTabsSummaryData,
     VerticalTabsSummaryPrimaryLabel, branch_label_display, coalesce_summary_branch_entries,
     code_detail_kind_label, compact_branch_subtitle_display, detail_sidecar_width_and_bounds,
     detail_target_for_hovered_row, group_display_name, group_name_highlight_indices,
     matched_group_ids, merge_group_name_matches, non_terminal_search_text_fragments,
-    pane_ids_for_display_granularity, pane_search_text_fragments, preferred_agent_tab_titles,
-    push_normalized_unique_summary_label, search_fragments_contain_query,
-    select_summary_pane_kind_icons, should_keep_detail_sidecar_visible_for_mouse_position,
-    should_show_tab_group_header, shows_synced_inputs_indicator,
-    sort_summary_primary_labels_status_first, summary_overflow_count,
-    summary_search_text_fragments, tab_admitted_by_group_name, terminal_kind_badge_label,
-    terminal_primary_line_data, terminal_pull_request_badge_label, terminal_search_text_fragments,
-    terminal_title_fallback_font, uses_outer_group_container, visible_pane_ids_for_detail_target,
-    vtab_diff_stats_text,
+    pane_ids_for_display_granularity, pane_search_text_fragments, panel_width_from_setting,
+    preferred_agent_tab_titles, push_normalized_unique_summary_label,
+    search_fragments_contain_query, select_summary_pane_kind_icons,
+    should_keep_detail_sidecar_visible_for_mouse_position, should_show_tab_group_header,
+    shows_synced_inputs_indicator, sort_summary_primary_labels_status_first,
+    summary_overflow_count, summary_search_text_fragments, tab_admitted_by_group_name,
+    terminal_kind_badge_label, terminal_primary_line_data, terminal_pull_request_badge_label,
+    terminal_search_text_fragments, terminal_title_fallback_font, uses_outer_group_container,
+    visible_pane_ids_for_detail_target, vtab_diff_stats_text, width_to_save_after_resize,
 };
 use crate::ai::agent::conversation::ConversationStatus;
 use crate::context_chips::display_chip::GitLineChanges;
@@ -1477,4 +1477,42 @@ fn group_name_highlights_match_untitled_fallback() {
         group_name_highlight_indices(&group_display_name(&tab_group(None)), "group"),
         vec![4, 5, 6, 7, 8]
     );
+}
+
+#[test]
+fn panel_width_defaults_when_no_width_is_saved() {
+    assert_eq!(panel_width_from_setting(None), PANEL_WIDTH);
+}
+
+#[test]
+fn panel_width_uses_the_saved_width() {
+    assert_eq!(panel_width_from_setting(Some(420.)), 420.);
+}
+
+#[test]
+fn panel_width_is_never_narrower_than_the_minimum() {
+    assert_eq!(panel_width_from_setting(Some(10.)), MIN_PANEL_WIDTH);
+    assert_eq!(panel_width_from_setting(Some(-50.)), MIN_PANEL_WIDTH);
+}
+
+#[test]
+fn panel_width_ignores_non_finite_saved_widths() {
+    assert_eq!(panel_width_from_setting(Some(f32::NAN)), PANEL_WIDTH);
+    assert_eq!(panel_width_from_setting(Some(f32::INFINITY)), PANEL_WIDTH);
+}
+
+#[test]
+fn panel_width_rounds_saved_widths_to_whole_pixels() {
+    assert_eq!(panel_width_from_setting(Some(420.4)), 420.);
+}
+
+#[test]
+fn drag_that_changes_the_width_is_saved_in_whole_pixels() {
+    assert_eq!(width_to_save_after_resize(248., 420.4), Some(420.));
+}
+
+#[test]
+fn click_without_dragging_saves_nothing() {
+    assert_eq!(width_to_save_after_resize(400., 400.), None);
+    assert_eq!(width_to_save_after_resize(400.2, 400.), None);
 }

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use ai::index::full_source_code_embedding::manager::CodebaseIndexManager;
 use ai::project_context::model::ProjectContextModel;
 use pane_group::{NotebookPane, PaneState, SplitPaneState, TerminalPaneId};
+use pathfinder_geometry::vector::vec2f;
 #[cfg(feature = "local_fs")]
 use repo_metadata::CanonicalizedPath;
 #[cfg(feature = "local_fs")]
@@ -3830,6 +3831,103 @@ fn test_vertical_tabs_panel_visibility_restores_from_window_snapshot() {
 }
 
 #[test]
+fn test_saved_vertical_tabs_panel_width_is_shared_across_windows() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+        let other_workspace = mock_workspace(&mut app);
+
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.handle_action(&WorkspaceAction::SaveVerticalTabsPanelWidth(420.), ctx);
+        });
+
+        app.read(|ctx| {
+            assert_eq!(
+                *TabSettings::as_ref(ctx).vertical_tabs_panel_width.value(),
+                Some(420.)
+            );
+        });
+        for workspace in [workspace, other_workspace, mock_workspace(&mut app)] {
+            workspace.read(&app, |workspace, _| {
+                assert_eq!(workspace.vertical_tabs_panel.width(), 420.);
+            });
+        }
+    });
+}
+
+#[test]
+fn test_vertical_tabs_panel_width_follows_setting_changes() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+        let default_width =
+            workspace.read(&app, |workspace, _| workspace.vertical_tabs_panel.width());
+
+        app.update(|ctx| {
+            TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(
+                    settings
+                        .vertical_tabs_panel_width
+                        .set_value(Some(360.), ctx)
+                );
+            });
+        });
+        workspace.read(&app, |workspace, _| {
+            assert_eq!(workspace.vertical_tabs_panel.width(), 360.);
+        });
+
+        app.update(|ctx| {
+            TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(settings.vertical_tabs_panel_width.set_value(None, ctx));
+            });
+        });
+        workspace.read(&app, |workspace, _| {
+            assert_eq!(workspace.vertical_tabs_panel.width(), default_width);
+        });
+    });
+}
+
+#[test]
+fn test_locking_vertical_tabs_panel_width_cancels_drag_in_progress() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+        app.update(|ctx| {
+            TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(
+                    settings
+                        .vertical_tabs_panel_width
+                        .set_value(Some(360.), ctx)
+                );
+            });
+        });
+
+        workspace.read(&app, |workspace, _| {
+            workspace.vertical_tabs_panel.drag_to_width(500.);
+            assert!(workspace.vertical_tabs_panel.is_resizing());
+            assert_eq!(workspace.vertical_tabs_panel.width(), 500.);
+        });
+
+        app.update(|ctx| {
+            TabSettings::handle(ctx).update(ctx, |settings, ctx| {
+                report_if_error!(settings.lock_vertical_tabs_panel_width.set_value(true, ctx));
+            });
+        });
+
+        workspace.read(&app, |workspace, _| {
+            assert!(!workspace.vertical_tabs_panel.is_resizing());
+            assert_eq!(workspace.vertical_tabs_panel.width(), 360.);
+        });
+        app.read(|ctx| {
+            assert_eq!(
+                *TabSettings::as_ref(ctx).vertical_tabs_panel_width.value(),
+                Some(360.)
+            );
+        });
+    });
+}
+
+#[test]
 fn test_open_vertical_tabs_panel_is_idempotent() {
     App::test((), |mut app| async move {
         initialize_app(&mut app);
@@ -4711,6 +4809,197 @@ fn test_new_tab_group_from_tab_keeps_tab_in_place() {
     });
 }
 
+/// Sets whether the pointer is over the "Move to group" row, standing in for
+/// the mouse moves a unit test can't send.
+fn set_pointer_over_move_to_group_row(
+    app: &mut App,
+    workspace: &ViewHandle<Workspace>,
+    over: bool,
+) {
+    workspace.read(app, |workspace, ctx| {
+        workspace.tab_right_click_menu.read(ctx, |menu, _| {
+            for item in menu.items() {
+                if let MenuItem::Item(fields) = item
+                    && fields.label() == crate::tab::MOVE_TO_GROUP_LABEL
+                {
+                    fields
+                        .mouse_state()
+                        .lock()
+                        .unwrap()
+                        .set_mouse_over_element_for_test(over);
+                }
+            }
+        });
+    });
+}
+
+/// Groups the first of three tabs, opens the right-click menu on the last
+/// (ungrouped) tab, and hovers "Move to group" so its sidecar opens.
+fn open_move_to_group_sidecar(app: &mut App) -> ViewHandle<Workspace> {
+    let workspace = mock_workspace(app);
+    workspace.update(app, |workspace, ctx| {
+        workspace.add_terminal_tab(false, ctx);
+        workspace.add_terminal_tab(false, ctx);
+        workspace.handle_action(&WorkspaceAction::NewTabGroupFromTab(0), ctx);
+        workspace.toggle_tab_right_click_menu(
+            2,
+            TabContextMenuAnchor::Pointer(Vector2F::zero()),
+            ctx,
+        );
+
+        let move_to_group_index = workspace
+            .tab_right_click_menu
+            .read(ctx, |menu, _| {
+                menu.items().iter().position(|item| {
+                    matches!(
+                        item,
+                        MenuItem::Item(fields) if fields.label() == crate::tab::MOVE_TO_GROUP_LABEL
+                    )
+                })
+            })
+            .expect("expected a Move to group item in the tab menu");
+        workspace
+            .tab_right_click_menu
+            .update(ctx, |menu, view_ctx| {
+                menu.handle_action(
+                    &MenuAction::HoverSubmenuWithChildren(
+                        0,
+                        crate::menu::SelectAction::Index {
+                            row: move_to_group_index,
+                            item: 0,
+                        },
+                    ),
+                    view_ctx,
+                );
+            });
+        workspace.update_move_to_group_sidecar(ctx);
+        assert!(workspace.show_move_to_group_sidecar);
+    });
+    set_pointer_over_move_to_group_row(app, &workspace, true);
+    workspace
+}
+
+#[test]
+fn test_clicking_move_to_group_row_keeps_sidecar_open() {
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        let workspace = open_move_to_group_sidecar(&mut app);
+        let sidecar = workspace.read(&app, |workspace, _| {
+            workspace.move_to_group_sidecar_menu.clone()
+        });
+
+        // A click on the "Move to group" row lands outside the sidecar, so the
+        // sidecar's dismiss handler closes it.
+        sidecar.update(&mut app, |menu, ctx| {
+            menu.handle_action(&MenuAction::Close(false), ctx);
+        });
+
+        workspace.read(&app, |workspace, ctx| {
+            assert!(workspace.show_tab_right_click_menu.is_some());
+            assert!(workspace.show_move_to_group_sidecar);
+            let hovered_index = workspace
+                .tab_right_click_menu
+                .read(ctx, |menu, _| menu.hovered_index());
+            assert!(hovered_index.is_some());
+        });
+    });
+}
+
+#[test]
+fn test_closing_sidecar_with_pointer_off_row_keeps_it_closed() {
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        let workspace = open_move_to_group_sidecar(&mut app);
+        // The pointer has left the row, but the parent menu still reports it
+        // as hovered.
+        set_pointer_over_move_to_group_row(&mut app, &workspace, false);
+        let sidecar = workspace.read(&app, |workspace, _| {
+            workspace.move_to_group_sidecar_menu.clone()
+        });
+
+        // Escape, or a click that closes only the sidecar.
+        sidecar.update(&mut app, |menu, ctx| {
+            menu.handle_action(&MenuAction::Close(false), ctx);
+        });
+
+        workspace.read(&app, |workspace, ctx| {
+            let hovered_index = workspace
+                .tab_right_click_menu
+                .read(ctx, |menu, _| menu.hovered_index());
+            assert!(hovered_index.is_some());
+            assert!(workspace.show_tab_right_click_menu.is_some());
+            assert!(!workspace.show_move_to_group_sidecar);
+        });
+    });
+}
+
+#[test]
+fn test_clicking_outside_tab_menu_closes_move_to_group_sidecar() {
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+
+    // A click outside both menus dismisses both. Check each dispatch order.
+    for sidecar_first in [true, false] {
+        App::test((), |mut app| async move {
+            initialize_app(&mut app);
+
+            let workspace = open_move_to_group_sidecar(&mut app);
+            let (menu, sidecar) = workspace.read(&app, |workspace, _| {
+                (
+                    workspace.tab_right_click_menu.clone(),
+                    workspace.move_to_group_sidecar_menu.clone(),
+                )
+            });
+
+            let close = |handle: &ViewHandle<Menu<WorkspaceAction>>, app: &mut App| {
+                handle.update(app, |menu, ctx| {
+                    menu.handle_action(&MenuAction::Close(false), ctx);
+                });
+            };
+            if sidecar_first {
+                close(&sidecar, &mut app);
+                close(&menu, &mut app);
+            } else {
+                close(&menu, &mut app);
+                close(&sidecar, &mut app);
+            }
+
+            workspace.read(&app, |workspace, _| {
+                assert!(workspace.show_tab_right_click_menu.is_none());
+                assert!(!workspace.show_move_to_group_sidecar);
+            });
+        });
+    }
+}
+
+#[test]
+fn test_picking_group_in_sidecar_closes_both_menus() {
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        let workspace = open_move_to_group_sidecar(&mut app);
+        let sidecar = workspace.read(&app, |workspace, _| {
+            workspace.move_to_group_sidecar_menu.clone()
+        });
+
+        sidecar.update(&mut app, |menu, ctx| {
+            menu.handle_action(&MenuAction::Close(true), ctx);
+        });
+
+        workspace.read(&app, |workspace, _| {
+            assert!(workspace.show_tab_right_click_menu.is_none());
+            assert!(!workspace.show_move_to_group_sidecar);
+        });
+    });
+}
+
 #[test]
 fn test_new_tab_group_from_selected_tabs_anchors_at_earliest_tab() {
     let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
@@ -5273,6 +5562,42 @@ fn test_new_tab_in_group_expands_collapsed_group_member_active() {
 }
 
 #[test]
+fn test_restored_workspace_keeps_tab_group_collapsed() {
+    // Regression for #16196: collapsed tab groups came back expanded after a restore.
+    let _grouped_tabs_guard = FeatureFlag::GroupedTabs.override_enabled(true);
+
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+
+        let workspace = mock_workspace(&mut app);
+        let (group_id, snapshot) = workspace.update(&mut app, |workspace, ctx| {
+            workspace.handle_action(
+                &WorkspaceAction::SelectNewSessionMenuItem(NewSessionMenuItem::CreateNewTabGroup),
+                ctx,
+            );
+            let group_id = workspace.tabs[0]
+                .group_id
+                .expect("new group's tab should be first");
+            workspace.handle_action(&WorkspaceAction::NewTabInGroup(group_id), ctx);
+            workspace.handle_action(&WorkspaceAction::ToggleTabGroupCollapsed(group_id), ctx);
+            assert!(workspace.tab_groups[&group_id].collapsed);
+
+            (group_id, workspace.snapshot(ctx.window_id(), false, ctx))
+        });
+
+        let restored = restored_workspace(&mut app, snapshot);
+        restored.read(&app, |workspace, _| {
+            let group_ids: Vec<_> = workspace.tabs.iter().map(|tab| tab.group_id).collect();
+            assert_eq!(group_ids, [Some(group_id), Some(group_id), None]);
+            assert!(
+                workspace.tab_groups[&group_id].collapsed,
+                "group should stay collapsed after restore"
+            );
+        });
+    });
+}
+
+#[test]
 fn test_pin_unpin_ungrouped_tab_moves_to_and_from_boundary() {
     let _pinned_guard = FeatureFlag::PinnedTabs.override_enabled(true);
 
@@ -5492,6 +5817,37 @@ fn test_tools_panel_warp_drive_toggle_updates_available_views() {
                 "Warp Drive should be selectable again after re-enabling"
             );
         });
+    });
+}
+
+/// The Settings button must render in the tools panel header even when only one view is
+/// available, so Settings stays reachable from the panel.
+#[test]
+fn test_tools_panel_settings_button_rendered_with_single_view() {
+    App::test((), |mut app| async move {
+        initialize_app(&mut app);
+        let workspace = mock_workspace(&mut app);
+        let window_id = app.read(|ctx| workspace.window_id(ctx));
+
+        workspace.update(&mut app, |workspace, ctx| {
+            workspace.open_left_panel(ctx);
+            workspace.left_panel_view.update(ctx, |left_panel, ctx| {
+                left_panel.update_available_views(vec![ToolPanelView::WarpDrive], ctx);
+            });
+        });
+
+        let settings_button_position = app.update(|ctx| {
+            let presenter = ctx.presenter(window_id).expect("presenter should exist");
+            let mut presenter = presenter.borrow_mut();
+            presenter.build_scene(vec2f(1200., 800.), 1., None, ctx);
+            presenter
+                .position_cache()
+                .get_position(TOOLS_PANEL_SETTINGS_BUTTON_POSITION_ID)
+        });
+        assert!(
+            settings_button_position.is_some(),
+            "Settings button should render in the tools panel header with a single view"
+        );
     });
 }
 

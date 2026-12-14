@@ -927,6 +927,19 @@ impl<A: Action + Clone> MenuItemFields<A> {
         MenuItem::Item(self)
     }
 
+    /// True if the pointer is over this item right now. Unlike the menu's
+    /// hovered index, this goes false as soon as the pointer leaves the row.
+    pub fn is_mouse_over(&self) -> bool {
+        self.mouse_state
+            .lock()
+            .is_ok_and(|state| state.is_mouse_over_element())
+    }
+
+    #[cfg(test)]
+    pub fn mouse_state(&self) -> &MouseStateHandle {
+        &self.mouse_state
+    }
+
     pub fn label(&self) -> &str {
         self.element.label().unwrap_or_default()
     }

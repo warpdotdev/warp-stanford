@@ -301,6 +301,39 @@ pub fn test_long_running_block_bottom_padding() {
 }
 
 #[test]
+fn test_has_pager_keyboard_modes_requires_application_keyboard_modes() {
+    let mut block = TestBlockBuilder::new().build();
+    block.start();
+    block.preexec(Default::default());
+    assert!(!block.has_pager_keyboard_modes());
+
+    // `less -X` and macOS `more` send these sequences when they start.
+    block.set_mode(ansi::Mode::CursorKeys);
+    assert!(!block.has_pager_keyboard_modes());
+    block.set_keypad_application_mode();
+    assert!(block.has_pager_keyboard_modes());
+
+    // They undo them when they exit.
+    block.unset_keypad_application_mode();
+    block.unset_mode(ansi::Mode::CursorKeys);
+    assert!(!block.has_pager_keyboard_modes());
+}
+
+#[test]
+fn test_has_pager_keyboard_modes_excludes_repl_with_bracketed_paste() {
+    let mut block = TestBlockBuilder::new().build();
+    block.start();
+    block.preexec(Default::default());
+
+    // The Python 3.13+ REPL enables the same keyboard modes as a pager, plus bracketed paste.
+    block.set_mode(ansi::Mode::CursorKeys);
+    block.set_keypad_application_mode();
+    block.set_mode(ansi::Mode::BracketedPaste);
+
+    assert!(!block.has_pager_keyboard_modes());
+}
+
+#[test]
 pub fn empty_pre_bootstrap_block_is_not_long_running() {
     warpui::r#async::block_on(async {
         let mut block = TestBlockBuilder::new()
@@ -761,6 +794,42 @@ pub fn test_block_emits_block_completed_event_for_in_band_command() {
             _ => false,
         }));
     assert!(block_completed_event.is_some());
+}
+
+#[test]
+pub fn test_preexec_reports_shell_expanded_command_in_after_block_started_event() {
+    let (events_tx, events_rx) = async_channel::unbounded();
+    let event_proxy = ChannelEventListener::builder_for_test()
+        .with_terminal_events_tx(events_tx)
+        .build();
+    let mut block = TestBlockBuilder::new()
+        .with_event_proxy(event_proxy)
+        .build();
+
+    block.start();
+    for c in "!!".chars() {
+        block.input(c);
+    }
+    // Zsh passes preexec the line after history expansion, which Warp's hook sends as is.
+    block.preexec(PreexecValue {
+        command: "echo hello".to_owned(),
+        session_id: None,
+    });
+
+    events_rx.close();
+    let event = warpui::r#async::block_on(
+        pin!(events_rx).find(|event| matches!(event, Event::AfterBlockStarted { .. })),
+    );
+    let Some(Event::AfterBlockStarted {
+        command,
+        shell_reported_command,
+        ..
+    }) = event
+    else {
+        panic!("preexec should emit AfterBlockStarted");
+    };
+    assert_eq!(command, "!!");
+    assert_eq!(shell_reported_command, "echo hello");
 }
 
 /// Tests the multiline lprompt and multiline command case for selecting text across grids.

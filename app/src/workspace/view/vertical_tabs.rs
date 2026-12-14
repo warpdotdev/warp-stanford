@@ -1,8 +1,9 @@
 pub mod telemetry;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use languages::language_by_local_filename;
@@ -695,6 +696,7 @@ impl VerticalTabsDetailHoverState {
 pub(super) struct VerticalTabsPanelState {
     scroll_state: ClippedScrollStateHandle,
     resizable_state: ResizableStateHandle,
+    width_before_resize: Rc<Cell<Option<f32>>>,
     group_mouse_states: RefCell<HashMap<EntityId, PaneGroupStateHandles>>,
     /// Hover states per tab group, keyed by `TabGroupId`.
     tab_group_mouse_states: RefCell<HashMap<TabGroupId, TabGroupMouseStates>>,
@@ -737,6 +739,7 @@ impl Default for VerticalTabsPanelState {
         Self {
             scroll_state: ClippedScrollStateHandle::default(),
             resizable_state: resizable_state_handle(PANEL_WIDTH),
+            width_before_resize: Default::default(),
             group_mouse_states: RefCell::default(),
             tab_group_mouse_states: RefCell::default(),
             pane_row_mouse_states: RefCell::default(),
@@ -772,7 +775,75 @@ impl Default for VerticalTabsPanelState {
     }
 }
 
+/// Resolves the saved panel width setting to the width the panel should use, in whole pixels.
+fn panel_width_from_setting(width: Option<f32>) -> f32 {
+    match width {
+        Some(width) if width.is_finite() => width.round().max(MIN_PANEL_WIDTH),
+        Some(_) | None => PANEL_WIDTH,
+    }
+}
+
+/// The width to save once a drag ends, if the drag changed the panel's width.
+fn width_to_save_after_resize(width_before: f32, width_after: f32) -> Option<f32> {
+    let width_after = width_after.round();
+    (width_after != width_before.round()).then_some(width_after)
+}
+
 impl VerticalTabsPanelState {
+    /// Creates panel state sized to the user's saved panel width.
+    pub(super) fn with_saved_width(app: &AppContext) -> Self {
+        let state = Self::default();
+        state.apply_saved_width(app);
+        state
+    }
+
+    /// Resizes the panel to the user's saved panel width, unless the user is dragging it.
+    pub(super) fn apply_saved_width(&self, app: &AppContext) {
+        let width =
+            panel_width_from_setting(*TabSettings::as_ref(app).vertical_tabs_panel_width.value());
+        if let Ok(mut resizable_state) = self.resizable_state.lock()
+            && !resizable_state.is_resizing()
+        {
+            resizable_state.set_size(width);
+        }
+    }
+
+    /// Abandons any drag in progress, returning the panel to the user's saved width.
+    pub(super) fn cancel_resize(&self, app: &AppContext) {
+        self.width_before_resize.set(None);
+        if let Ok(mut resizable_state) = self.resizable_state.lock() {
+            resizable_state.end_resizing();
+        }
+        self.apply_saved_width(app);
+    }
+
+    #[cfg(test)]
+    pub(super) fn drag_to_width(&self, width: f32) {
+        let mut resizable_state = self
+            .resizable_state
+            .lock()
+            .expect("resizable state lock is not poisoned");
+        self.width_before_resize.set(Some(resizable_state.size()));
+        resizable_state.begin_resizing(Vector2F::zero());
+        resizable_state.set_size(width);
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_resizing(&self) -> bool {
+        self.resizable_state
+            .lock()
+            .expect("resizable state lock is not poisoned")
+            .is_resizing()
+    }
+
+    #[cfg(test)]
+    pub(super) fn width(&self) -> f32 {
+        self.resizable_state
+            .lock()
+            .expect("resizable state lock is not poisoned")
+            .size()
+    }
+
     /// Returns a lightweight handle bundle for workspace-level visibility reconciliation while the
     /// detail sidecar is active.
     pub(super) fn detail_hover_state(&self, window_id: WindowId) -> VerticalTabsDetailHoverState {
@@ -1751,10 +1822,41 @@ fn render_vertical_tabs_panel(
     .with_defer_events_to_children()
     .finish();
 
+    // The window can clamp the panel below the saved width, so the saved width is reapplied on
+    // every render to let the panel grow back when there is room again.
+    let width_locked = *TabSettings::as_ref(app).lock_vertical_tabs_panel_width;
+    if width_locked {
+        state.cancel_resize(app);
+    } else {
+        state.apply_saved_width(app);
+    }
+
+    let current_width = {
+        let resizable_state = state.resizable_state.clone();
+        move || resizable_state.lock().ok().map(|state| state.size())
+    };
+    let width_at_resize = current_width.clone();
+    let width_before_resize = state.width_before_resize.clone();
+    let width_before_resize_end = state.width_before_resize.clone();
+
     Resizable::new(state.resizable_state.clone(), inner)
         .with_dragbar_side(drag_side)
-        .on_resize(|ctx, _| {
+        .with_dragbar_enabled(!width_locked)
+        .on_resize(move |ctx, _| {
+            // The first resize callback of a drag fires on mouse-down, before the width changes.
+            if width_before_resize.get().is_none() {
+                width_before_resize.set(width_at_resize());
+            }
             ctx.notify();
+        })
+        .on_end_resizing(move |ctx, _| {
+            let width_to_save = width_before_resize_end
+                .take()
+                .zip(current_width())
+                .and_then(|(before, after)| width_to_save_after_resize(before, after));
+            if let Some(width) = width_to_save {
+                ctx.dispatch_typed_action(WorkspaceAction::SaveVerticalTabsPanelWidth(width));
+            }
         })
         .with_bounds_callback(Box::new(|window_size| {
             let max_width = window_size.x() * MAX_PANEL_WIDTH_RATIO;
