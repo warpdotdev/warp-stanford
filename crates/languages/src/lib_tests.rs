@@ -179,6 +179,114 @@ fn svelte_highlight_query_captures_svelte_syntax() {
     }
 }
 
+/// `.dart` files resolve to Dart so the editor highlights them instead of showing
+/// "Language support is unavailable for this file type".
+#[test]
+fn dart_extension_resolves_to_dart() {
+    let path = StandardizedPath::try_new("/tmp/main.dart").expect("test path should be absolute");
+    let language = language_by_filename(&path).expect("`.dart` files should resolve to a language");
+    assert_eq!(language.display_name(), "Dart");
+}
+
+#[test]
+fn local_dart_extension_resolves_to_dart() {
+    let language = language_by_local_filename(Path::new("main.dart"))
+        .expect("`.dart` files should resolve to a language");
+    assert_eq!(language.display_name(), "Dart");
+}
+
+/// The bundled Dart highlight query should capture the pieces of a typical file: keywords,
+/// type names, function and method names, strings, numbers and comments. This guards against
+/// the grammar loading but producing no highlights.
+#[test]
+fn dart_highlight_query_captures_dart_syntax() {
+    let source = r#"// Entry point
+import 'dart:math';
+
+class Counter {
+  final String label;
+  int count = 0;
+
+  Counter(this.label);
+
+  int increment(int by) {
+    if (by > 0) {
+      count += by;
+    }
+    return count;
+  }
+}
+
+Future<void> main() async {
+  final counter = Counter('clicks');
+  for (var i = 0; i < 3; i++) {
+    counter.increment(2);
+  }
+  print(max(counter.count, 1.5));
+}
+"#;
+    let language = load_language("dart").expect("dart should load");
+    let mut parser = Parser::new();
+    parser
+        .set_language(&language.grammar)
+        .expect("dart grammar should be compatible with the parser");
+    let tree = parser
+        .parse(source, None)
+        .expect("dart source should parse");
+    assert!(
+        !tree.root_node().has_error(),
+        "dart source should parse without errors"
+    );
+
+    let capture_names = language.highlight_query.capture_names();
+    let mut cursor = QueryCursor::new();
+    let mut captures = cursor.captures(
+        &language.highlight_query,
+        tree.root_node(),
+        source.as_bytes(),
+    );
+    let mut captured = Vec::new();
+    while let Some((query_match, capture_index)) = captures.next() {
+        let capture = query_match.captures[*capture_index];
+        let text = &source[capture.node.byte_range()];
+        captured.push((text.to_string(), capture_names[capture.index as usize]));
+    }
+
+    let is_captured_as = |text: &str, prefix: &str| {
+        captured
+            .iter()
+            .any(|(t, name)| t == text && name.split('.').next() == Some(prefix))
+    };
+    for (text, prefix) in [
+        ("import", "keyword"),
+        ("class", "keyword"),
+        ("final", "keyword"),
+        ("if", "keyword"),
+        ("return", "keyword"),
+        ("async", "keyword"),
+        ("for", "keyword"),
+        ("var", "keyword"),
+        ("Counter", "type"),
+        ("String", "type"),
+        ("int", "type"),
+        ("Future", "type"),
+        ("increment", "function"),
+        ("main", "function"),
+        ("print", "function"),
+        ("max", "function"),
+        ("'clicks'", "string"),
+        ("'dart:math'", "string"),
+        ("3", "number"),
+        ("1.5", "number"),
+        ("// Entry point", "comment"),
+    ] {
+        assert!(
+            is_captured_as(text, prefix),
+            "expected `{text}` to be captured as `{prefix}`, got {captured:?}"
+        );
+    }
+}
+
 /// Luau is derived from Lua and has no bundled grammar of its own, so `.luau` files should resolve
 /// to Lua and get its syntax highlighting.
 #[test]

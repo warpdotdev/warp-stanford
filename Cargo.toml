@@ -327,6 +327,7 @@ arborium = { version = "2", default-features = false, features = [
   "lang-toml",
   "lang-swift",
   "lang-kotlin",
+  "lang-dart",
   "lang-scala",
   "lang-powershell",
   "lang-elixir",
