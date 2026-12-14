@@ -19,7 +19,9 @@
     "@babel/core": "7.29.6",
     "brace-expansion": "^2.1.7",
     "js-yaml": "^4.3.2",
-    "shell-quote": "^1.9.0",
-    "ws": "8.21.0"
+    "@fastify/busboy": "^3.2.2",
+    "@graphql-tools/executor-legacy-ws": "^1.1.36",
+    "shell-quote": "^1.11.0",
+    "ws": "8.23.0"
   }
 }
